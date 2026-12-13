@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.ripple.rememberRipple
 import androidx.compose.material3.*
@@ -46,6 +47,7 @@ import com.netflixclone.data.FeedItem
 import com.netflixclone.data.FeedViewModel
 import com.netflixclone.data_models.Media
 import com.netflixclone.extensions.toMediaBsData
+import com.netflixclone.plugins.PluginsActivity
 import com.netflixclone.screens.MediaDetailsBottomSheet
 import com.netflixclone.screens.PlayerActivity
 import com.netflixclone.screens.PopularMoviesActivity
@@ -79,9 +81,17 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val listState = rememberLazyListState()
     val playFocusRequester = remember { FocusRequester() }
+    var pluginsFocused by remember { mutableStateOf(false) }
     var searchFocused by remember { mutableStateOf(false) }
+    val pluginsInteraction = remember { MutableInteractionSource() }
     val searchInteraction = remember { MutableInteractionSource() }
     val safeHorizontalPadding = if (isTv) 24.dp else 0.dp
+
+    val handlePluginsClick = remember {
+        fun() {
+            activity.startActivity(Intent(activity, PluginsActivity::class.java))
+        }
+    }
 
     val handleSearchClick = remember {
         fun() {
@@ -188,52 +198,113 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                         )
                     },
                     actions = {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .graphicsLayer {
-                                    val scale = if (searchFocused) 1.05f else 1f
-                                    scaleX = scale
-                                    scaleY = scale
-                                }
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (searchFocused) Color.White.copy(alpha = 0.22f)
-                                    else Color.Black.copy(alpha = 0.55f)
-                                )
-                                .border(
-                                    width = if (searchFocused) 2.dp else 0.dp,
-                                    color = if (searchFocused) Color.White else Color.Transparent,
-                                    shape = RoundedCornerShape(8.dp)
-                                )
-                                .onPreviewKeyEvent { keyEvent ->
-                                    if (keyEvent.type == KeyEventType.KeyDown &&
-                                        keyEvent.key == Key.DirectionDown
-                                    ) {
-                                        try {
-                                            playFocusRequester.requestFocus()
-                                            true
-                                        } catch (_: Exception) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .graphicsLayer {
+                                        val scale = if (pluginsFocused) 1.05f else 1f
+                                        scaleX = scale
+                                        scaleY = scale
+                                    }
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(
+                                        if (pluginsFocused) Color.White.copy(alpha = 0.25f)
+                                        else Color.Black.copy(alpha = 0.65f)
+                                    )
+                                    .border(
+                                        width = if (pluginsFocused) 2.dp else 1.dp,
+                                        color = if (pluginsFocused) Color.White else Color.White.copy(alpha = 0.25f),
+                                        shape = RoundedCornerShape(18.dp)
+                                    )
+                                    .onPreviewKeyEvent { keyEvent ->
+                                        if (keyEvent.type == KeyEventType.KeyDown &&
+                                            keyEvent.key == Key.DirectionDown
+                                        ) {
+                                            try {
+                                                playFocusRequester.requestFocus()
+                                                true
+                                            } catch (_: Exception) {
+                                                false
+                                            }
+                                        } else {
                                             false
                                         }
-                                    } else {
-                                        false
                                     }
-                                }
-                                .onFocusChanged { searchFocused = it.isFocused }
-                                .clickable(
-                                    interactionSource = searchInteraction,
-                                    indication = if (isTv) null else rememberRipple(bounded = true),
-                                    onClick = handleSearchClick
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = "Search",
-                                modifier = Modifier.size(24.dp),
-                                tint = Color.White
-                            )
+                                    .onFocusChanged { pluginsFocused = it.isFocused }
+                                    .clickable(
+                                        interactionSource = pluginsInteraction,
+                                        indication = if (isTv) null else rememberRipple(bounded = true),
+                                        onClick = handlePluginsClick
+                                    )
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = "Plugins",
+                                    modifier = Modifier.size(18.dp),
+                                    tint = Color.White
+                                )
+                                Text(
+                                    text = "Plugins",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .graphicsLayer {
+                                        val scale = if (searchFocused) 1.05f else 1f
+                                        scaleX = scale
+                                        scaleY = scale
+                                    }
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (searchFocused) Color.White.copy(alpha = 0.22f)
+                                        else Color.Black.copy(alpha = 0.55f)
+                                    )
+                                    .border(
+                                        width = if (searchFocused) 2.dp else 0.dp,
+                                        color = if (searchFocused) Color.White else Color.Transparent,
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    .onPreviewKeyEvent { keyEvent ->
+                                        if (keyEvent.type == KeyEventType.KeyDown &&
+                                            keyEvent.key == Key.DirectionDown
+                                        ) {
+                                            try {
+                                                playFocusRequester.requestFocus()
+                                                true
+                                            } catch (_: Exception) {
+                                                false
+                                            }
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                    .onFocusChanged { searchFocused = it.isFocused }
+                                    .clickable(
+                                        interactionSource = searchInteraction,
+                                        indication = if (isTv) null else rememberRipple(bounded = true),
+                                        onClick = handleSearchClick
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = "Search",
+                                    modifier = Modifier.size(24.dp),
+                                    tint = Color.White
+                                )
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.mediumTopAppBarColors(
