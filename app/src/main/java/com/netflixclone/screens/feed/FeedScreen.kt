@@ -41,11 +41,13 @@ import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.netflixclone.R
+import com.netflixclone.data.DemoData
 import com.netflixclone.data.FeedItem
 import com.netflixclone.data.FeedViewModel
 import com.netflixclone.data_models.Media
 import com.netflixclone.extensions.toMediaBsData
 import com.netflixclone.screens.MediaDetailsBottomSheet
+import com.netflixclone.screens.PlayerActivity
 import com.netflixclone.screens.PopularMoviesActivity
 import com.netflixclone.screens.PopularTvActivity
 import com.netflixclone.screens.SearchActivity
@@ -100,6 +102,18 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
         }
     }
 
+    val handlePlayClick = remember {
+        fun(media: Media) {
+            val (id, title) = when (media) {
+                is Media.Movie -> media.id to media.title
+                is Media.Tv -> media.id to media.name
+                else -> 0 to "Nightflix"
+            }
+            val streamUrl = DemoData.getStreamUrlForMedia(id, title)
+            PlayerActivity.start(activity, title = title, streamUrl = streamUrl)
+        }
+    }
+
     val handleItemClick = remember {
         fun(media: Media) {
             if (media is Media.Movie) {
@@ -145,6 +159,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                                 is FeedItem.Header -> FeedHeader(
                                     data = it.data,
                                     playFocusRequester = playFocusRequester,
+                                    onPlayClick = handlePlayClick,
                                     onInfoClick = handleItemClick
                                 )
                                 is FeedItem.HorizontalList -> {
