@@ -5,6 +5,7 @@ import android.net.Uri
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.plugins.Plugin
 import dalvik.system.DexClassLoader
 import dalvik.system.DexFile
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +27,8 @@ data class InstalledPlugin(
     val className: String,
     val filePath: String,
     val version: Int = 1,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val apiIndex: Int = 0
 )
 
 class PluginManager private constructor(context: Context) {
@@ -56,7 +58,7 @@ class PluginManager private constructor(context: Context) {
         return try {
             val type = object : TypeToken<List<InstalledPlugin>>() {}.type
             gson.fromJson<List<InstalledPlugin>>(raw, type) ?: emptyList()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             emptyList()
         }
     }
@@ -79,9 +81,12 @@ class PluginManager private constructor(context: Context) {
         val current = getInstalledPlugins()
         val target = current.find { it.id == id }
         if (target != null) {
-            try {
-                File(target.filePath).delete()
-            } catch (_: Exception) {
+            val stillUsed = current.any { it.id != id && it.filePath == target.filePath }
+            if (!stillUsed) {
+                try {
+                    File(target.filePath).delete()
+                } catch (_: Throwable) {
+                }
             }
             loadedApiCache.remove(id)
         }
@@ -116,8 +121,8 @@ class PluginManager private constructor(context: Context) {
             } ?: return@withContext Result.failure(IllegalStateException("Cannot open selected file"))
 
             val installed = registerCs3File(tempFile)
-            Result.success(listOf(installed))
-        } catch (e: Exception) {
+            Result.success(installed)
+        } catch (e: Throwable) {
             Result.failure(e)
         }
     }
@@ -127,39 +132,41 @@ class PluginManager private constructor(context: Context) {
             val cleanUrl = rawUrl.trim()
             if (cleanUrl.endsWith(".cs3", ignoreCase = true)) {
                 val installed = downloadAndRegisterCs3(cleanUrl)
-                return@withContext Result.success(listOf(installed))
+                return@withContext Result.success(installed)
             }
 
-            // Otherwise treat as a CloudStream repository JSON or plugins list JSON
             val request = Request.Builder().url(cleanUrl).build()
             val bodyText = httpClient.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
                 resp.body?.string().orEmpty()
             }
 
-            val cs3Urls = extractCs3UrlsFromJson(bodyText, cleanUrl)
+            val cs3Urls = extractCs3UrlsFromJson(bodyText)
             if (cs3Urls.isEmpty()) {
                 throw IllegalStateException("No .cs3 plugins found at this URL")
             }
 
             val installedList = mutableListOf<InstalledPlugin>()
+            var lastError: Throwable? = null
             for (pluginUrl in cs3Urls) {
                 try {
-                    installedList.add(downloadAndRegisterCs3(pluginUrl))
-                } catch (_: Exception) {
-                    // Skip broken individual plugin and continue
+                    installedList.addAll(downloadAndRegisterCs3(pluginUrl))
+                } catch (err: Throwable) {
+                    lastError = err
                 }
             }
             if (installedList.isEmpty()) {
-                throw IllegalStateException("Failed to install plugins from repository")
+                val reason = lastError?.let { "${it.javaClass.simpleName}: ${it.message}" }
+                    ?: "Failed to install plugins from repository"
+                throw IllegalStateException(reason)
             }
             Result.success(installedList)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Result.failure(e)
         }
     }
 
-    private fun extractCs3UrlsFromJson(jsonText: String, baseUrl: String): List<String> {
+    private fun extractCs3UrlsFromJson(jsonText: String): List<String> {
         val urls = mutableListOf<String>()
         val trimmed = jsonText.trim()
         if (trimmed.startsWith("[")) {
@@ -171,7 +178,6 @@ class PluginManager private constructor(context: Context) {
             }
         } else if (trimmed.startsWith("{")) {
             val root = JSONObject(trimmed)
-            // Check direct pluginLists array (CloudStream repo.json format)
             val pluginLists = root.optJSONArray("pluginLists")
             if (pluginLists != null) {
                 for (i in 0 until pluginLists.length()) {
@@ -182,8 +188,8 @@ class PluginManager private constructor(context: Context) {
                         try {
                             val subReq = Request.Builder().url(listUrl).build()
                             val subText = httpClient.newCall(subReq).execute().use { it.body?.string().orEmpty() }
-                            urls.addAll(extractCs3UrlsFromJson(subText, listUrl))
-                        } catch (_: Exception) {
+                            urls.addAll(extractCs3UrlsFromJson(subText))
+                        } catch (_: Throwable) {
                         }
                     }
                 }
@@ -200,7 +206,7 @@ class PluginManager private constructor(context: Context) {
         return urls.distinct()
     }
 
-    private fun downloadAndRegisterCs3(cs3Url: String): InstalledPlugin {
+    private fun downloadAndRegisterCs3(cs3Url: String): List<InstalledPlugin> {
         val req = Request.Builder().url(cs3Url).build()
         val tempFile = File(pluginsDir, "dl_${UUID.randomUUID()}.cs3")
         httpClient.newCall(req).execute().use { resp ->
@@ -211,10 +217,18 @@ class PluginManager private constructor(context: Context) {
                 }
             } ?: throw IllegalStateException("Empty plugin file")
         }
-        return registerCs3File(tempFile)
+        return try {
+            registerCs3File(tempFile)
+        } catch (t: Throwable) {
+            try {
+                tempFile.delete()
+            } catch (_: Throwable) {
+            }
+            throw t
+        }
     }
 
-    private fun registerCs3File(tempFile: File): InstalledPlugin {
+    private fun registerCs3File(tempFile: File): List<InstalledPlugin> {
         var manifestName = ""
         var manifestClass = ""
         var manifestVersion = 1
@@ -230,7 +244,7 @@ class PluginManager private constructor(context: Context) {
                     manifestVersion = json.optInt("version", 1)
                 }
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
 
         // Required on Android 14+ before DexClassLoader loads an external archive
@@ -245,58 +259,97 @@ class PluginManager private constructor(context: Context) {
 
         var resolvedClass = manifestClass
         if (resolvedClass.isBlank()) {
-            resolvedClass = findMainApiClassName(tempFile, classLoader)
-                ?: throw IllegalStateException("No MainAPI class found in .cs3 plugin")
+            resolvedClass = findPluginOrApiClassName(tempFile, classLoader)
+                ?: throw IllegalStateException("No Plugin or MainAPI class found in .cs3")
         }
 
         val clazz = classLoader.loadClass(resolvedClass)
-        val instance = clazz.getDeclaredConstructor().newInstance() as? MainAPI
-            ?: throw IllegalStateException("Class $resolvedClass does not extend MainAPI")
+        val rawInstance = clazz.getDeclaredConstructor().newInstance()
 
-        val finalName = when {
-            instance.name.isNotBlank() && instance.name != "Custom" -> instance.name
-            manifestName.isNotBlank() -> manifestName
-            else -> clazz.simpleName
+        val apiInstances: List<MainAPI> = when (rawInstance) {
+            is Plugin -> {
+                rawInstance.load(appContext)
+                rawInstance.registeredMainApis
+            }
+            is MainAPI -> listOf(rawInstance)
+            else -> throw IllegalStateException("Unsupported class: ${clazz.name}")
         }
 
-        val id = UUID.randomUUID().toString()
-        val plugin = InstalledPlugin(
-            id = id,
-            name = finalName,
-            mainUrl = instance.mainUrl,
-            className = resolvedClass,
-            filePath = tempFile.absolutePath,
-            version = manifestVersion,
-            enabled = true
-        )
+        if (apiInstances.isEmpty()) {
+            // Extractor-only plugin (registers extractors in ExtractorRegistry)
+            if (rawInstance is Plugin) {
+                val id = UUID.randomUUID().toString()
+                val title = manifestName.ifBlank { clazz.simpleName }
+                val plugin = InstalledPlugin(
+                    id = id,
+                    name = "$title (Extractor)",
+                    mainUrl = "",
+                    className = resolvedClass,
+                    filePath = tempFile.absolutePath,
+                    version = manifestVersion,
+                    enabled = true,
+                    apiIndex = 0
+                )
+                val existing = getInstalledPlugins().filterNot { it.name.equals(plugin.name, ignoreCase = true) }
+                savePlugins(existing + plugin)
+                return listOf(plugin)
+            }
+            throw IllegalStateException("Plugin registered 0 providers")
+        }
 
-        // Replace existing plugin with same name if updating
-        val existing = getInstalledPlugins().filterNot { it.name.equals(finalName, ignoreCase = true) }
-        savePlugins(existing + plugin)
-        loadedApiCache[id] = instance
-        return plugin
+        val createdPlugins = mutableListOf<InstalledPlugin>()
+        var currentList = getInstalledPlugins()
+
+        apiInstances.forEachIndexed { index, api ->
+            val finalName = when {
+                api.name.isNotBlank() && api.name != "Custom" -> api.name
+                manifestName.isNotBlank() -> manifestName
+                else -> api.javaClass.simpleName
+            }
+            val id = UUID.randomUUID().toString()
+            val plugin = InstalledPlugin(
+                id = id,
+                name = finalName,
+                mainUrl = api.mainUrl,
+                className = resolvedClass,
+                filePath = tempFile.absolutePath,
+                version = manifestVersion,
+                enabled = true,
+                apiIndex = index
+            )
+            currentList = currentList.filterNot { it.name.equals(finalName, ignoreCase = true) } + plugin
+            loadedApiCache[id] = api
+            createdPlugins.add(plugin)
+        }
+
+        savePlugins(currentList)
+        return createdPlugins
     }
 
     @Suppress("DEPRECATION")
-    private fun findMainApiClassName(dexArchive: File, loader: ClassLoader): String? {
+    private fun findPluginOrApiClassName(dexArchive: File, loader: ClassLoader): String? {
         return try {
             val dexFile = DexFile(dexArchive)
             val entries = dexFile.entries()
-            var found: String? = null
+            var foundPlugin: String? = null
+            var foundApi: String? = null
             while (entries.hasMoreElements()) {
                 val clsName = entries.nextElement()
                 if (clsName.startsWith("com.lagradost.") || clsName.startsWith("kotlin.")) continue
                 try {
                     val cls = loader.loadClass(clsName)
-                    if (MainAPI::class.java.isAssignableFrom(cls) && cls != MainAPI::class.java) {
-                        found = clsName
+                    if (Plugin::class.java.isAssignableFrom(cls) && cls != Plugin::class.java) {
+                        foundPlugin = clsName
                         break
+                    }
+                    if (MainAPI::class.java.isAssignableFrom(cls) && cls != MainAPI::class.java) {
+                        foundApi = clsName
                     }
                 } catch (_: Throwable) {
                 }
             }
             dexFile.close()
-            found
+            foundPlugin ?: foundApi
         } catch (_: Throwable) {
             null
         }
@@ -314,7 +367,15 @@ class PluginManager private constructor(context: Context) {
                 appContext.classLoader
             )
             val clazz = loader.loadClass(plugin.className)
-            clazz.getDeclaredConstructor().newInstance() as? MainAPI
+            when (val rawInstance = clazz.getDeclaredConstructor().newInstance()) {
+                is Plugin -> {
+                    rawInstance.load(appContext)
+                    rawInstance.registeredMainApis.getOrNull(plugin.apiIndex)
+                        ?: rawInstance.registeredMainApis.firstOrNull()
+                }
+                is MainAPI -> rawInstance
+                else -> null
+            }
         } catch (_: Throwable) {
             null
         }
