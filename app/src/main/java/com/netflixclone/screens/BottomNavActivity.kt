@@ -4,7 +4,6 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewParent
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.Fragment
@@ -104,10 +103,10 @@ class BottomNavActivity : BaseActivity() {
     }
 
     private fun isDescendantOf(view: View, parent: ViewGroup): Boolean {
-        var current: ViewParent? = view.parent
-        while (current is View) {
-            if (current === parent) return true
-            current = current.parent
+        var currentView: View? = view
+        while (currentView != null) {
+            if (currentView === parent) return true
+            currentView = currentView.parent as? View
         }
         return false
     }
