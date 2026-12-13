@@ -1,9 +1,6 @@
 package com.netflixclone.plugins
 
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
-import android.widget.Toast
 import com.lagradost.cloudstream3.AnimeLoadResponse
 import com.lagradost.cloudstream3.AnimeSearchResponse
 import com.lagradost.cloudstream3.Episode
@@ -52,6 +49,9 @@ object PluginRepository {
     @Volatile
     private var appContext: Context? = null
 
+    @Volatile
+    var lastPluginError: String? = null
+
     private val mediaCache = ConcurrentHashMap<Int, PluginMediaItem>()
     private val detailsCache = ConcurrentHashMap<Int, ResolvedPluginContent>()
 
@@ -72,19 +72,34 @@ object PluginRepository {
         return appContext
     }
 
-    suspend fun fetchHomeRows(context: Context? = null): List<FeedItem> = withContext(Dispatchers.IO) {
+    suspend fun fetchHomeRows(
+        context: Context? = null,
+        selectedProviderName: String? = null
+    ): List<FeedItem> = withContext(Dispatchers.IO) {
         val ctx = getContext(context) ?: return@withContext emptyList()
-        val apis = PluginManager.getInstance(ctx).getActiveApis()
-        if (apis.isEmpty()) return@withContext emptyList()
+        val manager = PluginManager.getInstance(ctx)
+        val allApis = manager.getActiveApis()
+        if (allApis.isEmpty()) {
+            lastPluginError = null
+            return@withContext emptyList()
+        }
+
+        val targetProvider = selectedProviderName ?: manager.getSelectedProviderName()
+        val apisToLoad = if (!targetProvider.isNullOrBlank()) {
+            val matched = allApis.filter { it.name.equals(targetProvider, ignoreCase = true) }
+            if (matched.isNotEmpty()) matched else listOf(allApis.first())
+        } else {
+            allApis.take(3)
+        }
 
         val errorList = mutableListOf<String>()
 
-        val perApiRows = apis.take(5).map { api ->
+        val perApiRows = apisToLoad.map { api ->
             async {
                 val localRows = mutableListOf<FeedItem.HorizontalList>()
                 try {
                     val pagesToLoad = if (api.mainPage.isNotEmpty()) {
-                        api.mainPage.take(3)
+                        api.mainPage.take(6)
                     } else if (api.hasMainPage) {
                         listOf(MainPageData(name = api.name, data = api.mainUrl))
                     } else {
@@ -108,7 +123,9 @@ object PluginRepository {
                                 mapSearchResponseToMedia(api, sr)
                             }
                             if (mappedMedia.isNotEmpty()) {
-                                val sectionTitle = if (
+                                val sectionTitle = if (apisToLoad.size == 1) {
+                                    homeList.name.ifBlank { api.name }
+                                } else if (
                                     homeList.name.contains(api.name, ignoreCase = true) ||
                                     homeList.name.isBlank()
                                 ) {
@@ -128,8 +145,9 @@ object PluginRepository {
                         }
                     }
                 } catch (t: Throwable) {
+                    val root = t.cause ?: t
                     synchronized(errorList) {
-                        errorList.add("${api.name}: ${t.javaClass.simpleName}: ${t.message}")
+                        errorList.add("${api.name}: ${root.javaClass.name}: ${root.message}")
                     }
                 }
                 localRows
@@ -137,14 +155,11 @@ object PluginRepository {
         }.awaitAll().flatten()
 
         if (perApiRows.isEmpty()) {
-            val firstError = errorList.firstOrNull()
-            if (firstError != null) {
-                Handler(Looper.getMainLooper()).post {
-                    Toast.makeText(ctx, "Plugin load error: $firstError", Toast.LENGTH_LONG).show()
-                }
-            }
+            lastPluginError = errorList.firstOrNull()
             return@withContext emptyList()
         }
+
+        lastPluginError = null
 
         val heroCandidate = perApiRows
             .flatMap { it.data }
@@ -180,7 +195,9 @@ object PluginRepository {
                             api.search(cleanQuery)
                         }.orEmpty()
                         results.mapNotNull { sr -> mapSearchResponseToMedia(api, sr) }
-                    } catch (_: Throwable) {
+                    } catch (t: Throwable) {
+                        val root = t.cause ?: t
+                        lastPluginError = "${api.name} search: ${root.javaClass.name}: ${root.message}"
                         emptyList()
                     }
                 }
@@ -242,7 +259,8 @@ object PluginRepository {
             detailsCache[mediaId] = resolved
             Result.success(resolved)
         } catch (t: Throwable) {
-            Result.failure(t)
+            val root = t.cause ?: t
+            Result.failure(IllegalStateException("${root.javaClass.name}: ${root.message}"))
         }
     }
 
@@ -301,7 +319,8 @@ object PluginRepository {
 
             Result.success(playable)
         } catch (t: Throwable) {
-            Result.failure(t)
+            val root = t.cause ?: t
+            Result.failure(IllegalStateException("${root.javaClass.name}: ${root.message}"))
         }
     }
 
