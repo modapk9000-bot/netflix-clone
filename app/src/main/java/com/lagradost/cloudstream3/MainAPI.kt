@@ -36,14 +36,14 @@ fun getQualityFromString(string: String?): SearchQuality {
     val clean = string?.replace(" ", "")?.lowercase().orEmpty()
     return when {
         clean.contains("4k") || clean.contains("2160") || clean.contains("uhd") -> SearchQuality.UHD
-        clean.contains("1080") || clean.contains("fhd") -> SearchQuality.HD
-        clean.contains("720") || clean.contains("hd") -> SearchQuality.HD
+        clean.contains("1080") || clean.contains("fhd") -> SearchQuality.Hd
+        clean.contains("720") || clean.contains("hd") -> SearchQuality.Hd
         clean.contains("bluray") || clean.contains("bdrip") -> SearchQuality.BluRay
         clean.contains("webdl") || clean.contains("web-dl") -> SearchQuality.WebDl
         clean.contains("webrip") -> SearchQuality.WebRip
         clean.contains("cam") -> SearchQuality.Cam
         clean.contains("480") || clean.contains("sd") -> SearchQuality.SD
-        else -> SearchQuality.HD
+        else -> SearchQuality.Hd
     }
 }
 
@@ -384,4 +384,3 @@ suspend fun loadExtractor(
 ): Boolean {
     return utilsLoadExtractor(url, referer, subtitleCallback, callback)
 }
-
