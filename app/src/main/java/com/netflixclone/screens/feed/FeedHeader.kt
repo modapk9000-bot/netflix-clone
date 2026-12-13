@@ -1,5 +1,6 @@
 package com.netflixclone.screens.feed
 
+import android.content.res.Configuration
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -39,6 +41,12 @@ import com.netflixclone.helpers.getGenresText
 
 @Composable
 fun FeedHeader(data: Media, onInfoClick: (Media) -> Unit) {
+    val configuration = LocalConfiguration.current
+    val isTv = remember(configuration) {
+        (configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION ||
+            configuration.screenWidthDp > configuration.screenHeightDp
+    }
+
     val (posterUrl, genresText) = remember(data) {
         when (data) {
             is Media.Movie -> Pair(
@@ -61,11 +69,17 @@ fun FeedHeader(data: Media, onInfoClick: (Media) -> Unit) {
     val playInteraction = remember { MutableInteractionSource() }
     val infoInteraction = remember { MutableInteractionSource() }
 
-    Box(
+    val headerModifier = if (isTv) {
+        Modifier
+            .fillMaxWidth()
+            .height(250.dp)
+    } else {
         Modifier
             .fillMaxWidth()
             .aspectRatio(0.7f)
-    ) {
+    }
+
+    Box(headerModifier) {
         AsyncImage(
             model = posterUrl,
             contentDescription = null,
@@ -76,7 +90,7 @@ fun FeedHeader(data: Media, onInfoClick: (Media) -> Unit) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(1.5f)
+                .then(if (isTv) Modifier.height(100.dp) else Modifier.aspectRatio(1.5f))
                 .background(
                     brush = Brush.verticalGradient(
                         colors = listOf(
@@ -103,7 +117,7 @@ fun FeedHeader(data: Media, onInfoClick: (Media) -> Unit) {
         ) {
             Text(
                 text = genresText.orEmpty(),
-                modifier = Modifier.padding(top = 120.dp),
+                modifier = Modifier.padding(top = if (isTv) 40.dp else 120.dp),
                 color = colorResource(R.color.text_primary),
                 fontSize = 12.sp,
                 overflow = TextOverflow.Ellipsis,
@@ -132,7 +146,7 @@ fun FeedHeader(data: Media, onInfoClick: (Media) -> Unit) {
                         .onFocusChanged { myListFocused = it.isFocused }
                         .clickable(
                             interactionSource = myListInteraction,
-                            indication = rememberRipple(),
+                            indication = if (isTv) null else rememberRipple(),
                             onClick = {}
                         )
                         .padding(vertical = 8.dp),
@@ -174,7 +188,7 @@ fun FeedHeader(data: Media, onInfoClick: (Media) -> Unit) {
                         .onFocusChanged { playFocused = it.isFocused }
                         .clickable(
                             interactionSource = playInteraction,
-                            indication = rememberRipple(bounded = false, color = Color.DarkGray),
+                            indication = if (isTv) null else rememberRipple(bounded = false, color = Color.DarkGray),
                             onClick = { onInfoClick(data) }
                         )
                         .padding(horizontal = 12.dp),
@@ -214,7 +228,7 @@ fun FeedHeader(data: Media, onInfoClick: (Media) -> Unit) {
                         .onFocusChanged { infoFocused = it.isFocused }
                         .clickable(
                             interactionSource = infoInteraction,
-                            indication = rememberRipple(),
+                            indication = if (isTv) null else rememberRipple(),
                             onClick = { onInfoClick(data) }
                         )
                         .padding(vertical = 4.dp),
@@ -263,3 +277,4 @@ fun FeedHeaderPreview() {
         FeedHeader(sampleMovie) {}
     }
 }
+
