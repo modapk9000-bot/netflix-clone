@@ -6,6 +6,7 @@ import com.lagradost.cloudstream3.AnimeSearchResponse
 import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.MainPageData
 import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.MovieLoadResponse
 import com.lagradost.cloudstream3.MovieSearchResponse
@@ -74,13 +75,12 @@ object PluginRepository {
         val rows = mutableListOf<FeedItem>()
         var heroCandidate: Media? = null
 
-        // Limit to first 4 active plugins to stay fast and safe on 1GB RAM Fire TV Stick
         for (api in apis.take(4)) {
             try {
                 val pagesToLoad = if (api.mainPage.isNotEmpty()) {
                     api.mainPage.take(3)
                 } else if (api.hasMainPage) {
-                    listOf(com.lagradost.cloudstream3.MainPageData(name = api.name, data = api.mainUrl))
+                    listOf(MainPageData(name = api.name, data = api.mainUrl))
                 } else {
                     emptyList()
                 }
@@ -118,7 +118,7 @@ object PluginRepository {
                             ) {
                                 homeList.name.ifBlank { api.name }
                             } else {
-                                "${api.name} •${homeList.name}"
+                                "${api.name} - ${homeList.name}"
                             }
 
                             rows.add(
@@ -132,7 +132,6 @@ object PluginRepository {
                     }
                 }
             } catch (_: Throwable) {
-                // Skip failing plugin cleanly without crashing Home screen
             }
         }
 
@@ -231,7 +230,6 @@ object PluginRepository {
                 )
             }
 
-            // If plugin returned direct video URL without calling callback, allow direct HTTP stream
             if (collected.isEmpty() &&
                 (dataUrl.contains(".m3u8", ignoreCase = true) || dataUrl.contains(".mp4", ignoreCase = true))
             ) {
@@ -274,7 +272,7 @@ object PluginRepository {
     private fun mapSearchResponseToMedia(api: MainAPI, item: SearchResponse): Media? {
         if (item.name.isBlank() || item.url.isBlank()) return null
 
-        val rawHash = "${api.name}\vert{}${item.url}".hashCode()
+        val rawHash = "${api.name}_${item.url}".hashCode()
         val pluginMediaId = when {
             rawHash == 0 -> -1
             rawHash > 0 -> -rawHash
