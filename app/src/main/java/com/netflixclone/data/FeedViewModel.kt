@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.paging.LivePagedListBuilder
 import androidx.paging.PagedList
 import com.netflixclone.data_models.*
+import com.netflixclone.plugins.PluginRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.*
 import java.util.*
@@ -72,6 +73,19 @@ class FeedViewModel @Inject constructor() : ViewModel() {
     }
 
     fun fetchData() = viewModelScope.launch(Dispatchers.IO) {
+        // 1. First load content from active .cs3 plugins
+        val pluginRows = try {
+            PluginRepository.fetchHomeRows()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+
+        if (pluginRows.isNotEmpty()) {
+            feedList.value = Resource(data = pluginRows)
+            return@launch
+        }
+
+        // 2. Fallback to TMDB / DemoData if no active .cs3 plugins are enabled
         val trendingFirstDeferred = async { fetchTrendingFirst() }
         val popularMoviesDeferred = async { fetchPopularMovies() }
         val nightflixTvShowsDeferred = async { discoverNightflixTvShows() }
@@ -191,3 +205,4 @@ class FeedViewModel @Inject constructor() : ViewModel() {
         }
     }
 }
+
