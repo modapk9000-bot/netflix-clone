@@ -129,7 +129,7 @@ data class AnimeSearchResponse(
     override var type: TvType? = TvType.Anime,
     override var posterUrl: String? = null,
     var year: Int? = null,
-    var id: Int? = null,
+    override var id: Int? = null,
     var dubStatus: EnumSetHolder? = null,
     override var quality: SearchQuality? = null,
     override var posterHeaders: Map<String, String>? = null
@@ -277,3 +277,4 @@ data class SubtitleFile(
     val url: String,
     val headers: Map<String, String>? = null
 )
+
