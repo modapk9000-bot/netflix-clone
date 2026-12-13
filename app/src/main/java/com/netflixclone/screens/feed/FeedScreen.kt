@@ -1,5 +1,6 @@
 package com.netflixclone.screens.feed
 
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.Configuration
 import androidx.compose.foundation.Image
@@ -15,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.ripple.rememberRipple
@@ -43,7 +43,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -90,8 +89,6 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
 
     var activeProviderNames by remember { mutableStateOf<List<String>>(emptyList()) }
     var selectedProvider by remember { mutableStateOf<String?>(null) }
-    var showProviderDialog by remember { mutableStateOf(false) }
-    var showErrorDialog by remember { mutableStateOf(false) }
 
     fun syncAndFetch() {
         PluginRepository.init(activity)
@@ -379,7 +376,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xEE2B1418))
                         .border(1.dp, Color(0xFFE50914), RoundedCornerShape(14.dp))
-                        .clickable { showErrorDialog = true }
+                        .clickable { showPluginErrorAlert(activity, pluginErrorMessage) }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -409,4 +406,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = if (isTv) null else rememberRipple(bounded = true),
-     
+                            onClick = {
+                                showProviderPickerDialog(
+                                    activity = activity,
+           
