@@ -15,6 +15,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.ripple.rememberRipple
 import androidx.compose.material3.*
@@ -38,8 +40,10 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -50,6 +54,7 @@ import com.netflixclone.data.FeedItem
 import com.netflixclone.data.FeedViewModel
 import com.netflixclone.data_models.Media
 import com.netflixclone.extensions.toMediaBsData
+import com.netflixclone.plugins.PluginManager
 import com.netflixclone.plugins.PluginRepository
 import com.netflixclone.plugins.PluginsActivity
 import com.netflixclone.screens.MediaDetailsBottomSheet
@@ -70,6 +75,8 @@ val TABS = listOf(Tab.TV_SHOWS, Tab.MOVIES, Tab.CATEGORIES)
 @Composable
 fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     val feedList = feedViewModel.feedList.value
+    val isLoadingPluginFeed = feedViewModel.isLoadingPluginFeed.value
+    val pluginErrorMessage = feedViewModel.pluginErrorMessage.value
 
     val configuration = LocalConfiguration.current
     val isTv = remember(configuration) {
@@ -79,17 +86,32 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
 
     val activity = LocalContext.current as FragmentActivity
     val lifecycleOwner = LocalLifecycleOwner.current
+    val pluginManager = remember { PluginManager.getInstance(activity) }
+
+    var activeProviderNames by remember { mutableStateOf<List<String>>(emptyList()) }
+    var selectedProvider by remember { mutableStateOf<String?>(null) }
+    var showProviderDialog by remember { mutableStateOf(false) }
+    var showErrorDialog by remember { mutableStateOf(false) }
+
+    fun syncAndFetch() {
+        PluginRepository.init(activity)
+        val enabledNames = pluginManager.getInstalledPlugins()
+            .filter { it.enabled }
+            .map { it.name }
+        activeProviderNames = enabledNames
+        val currentSelection = pluginManager.getSelectedProviderName()
+        selectedProvider = currentSelection
+        feedViewModel.fetchData(currentSelection)
+    }
 
     LaunchedEffect(Unit) {
-        PluginRepository.init(activity)
-        feedViewModel.fetchData()
+        syncAndFetch()
     }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                PluginRepository.init(activity)
-                feedViewModel.fetchData()
+                syncAndFetch()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -103,8 +125,10 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     val playFocusRequester = remember { FocusRequester() }
     var pluginsFocused by remember { mutableStateOf(false) }
     var searchFocused by remember { mutableStateOf(false) }
+    var switcherFocused by remember { mutableStateOf(false) }
     val pluginsInteraction = remember { MutableInteractionSource() }
     val searchInteraction = remember { MutableInteractionSource() }
+    val switcherInteraction = remember { MutableInteractionSource() }
     val safeHorizontalPadding = if (isTv) 24.dp else 0.dp
 
     val handlePluginsClick = remember {
@@ -182,14 +206,14 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                     contentPadding = PaddingValues(
                         start = safeHorizontalPadding,
                         end = safeHorizontalPadding,
-                        bottom = 16.dp
+                        bottom = 72.dp
                     )
                 ) {
                     if (feedList.data != null) {
                         items(feedList.data, key = {
                             when (it) {
-                                is FeedItem.Header -> "header"
-                                is FeedItem.HorizontalList -> it.title
+                                is FeedItem.Header -> "header_${selectedProvider ?: "default"}"
+                                is FeedItem.HorizontalList -> "${selectedProvider ?: "default"}_${it.title}"
                             }
                         }, contentType = {
                             when (it) {
@@ -398,17 +422,4 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = tab,
-                                modifier = Modifier,
-                                color = colorResource(R.color.text_primary),
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    )
-}
+                        
