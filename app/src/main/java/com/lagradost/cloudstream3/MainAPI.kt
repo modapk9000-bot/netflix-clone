@@ -1,6 +1,9 @@
 package com.lagradost.cloudstream3
 
+import android.util.Base64
 import com.google.gson.Gson
+import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.loadExtractor as utilsLoadExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
@@ -12,6 +15,18 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import java.util.concurrent.TimeUnit
+
+fun base64Decode(string: String): String {
+    return String(Base64.decode(string, Base64.DEFAULT), Charsets.UTF_8)
+}
+
+fun base64DecodeArray(string: String): ByteArray {
+    return Base64.decode(string, Base64.DEFAULT)
+}
+
+fun base64Encode(array: ByteArray): String {
+    return String(Base64.encode(array, Base64.NO_WRAP), Charsets.UTF_8)
+}
 
 data class NiceResponse(
     val url: String,
@@ -28,7 +43,7 @@ data class NiceResponse(
     inline fun <reified T> parsedSafe(): T? {
         return try {
             Gson().fromJson(text, T::class.java)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }
@@ -51,7 +66,9 @@ object app {
         url: String,
         headers: Map<String, String> = emptyMap(),
         referer: String? = null,
-        params: Map<String, String> = emptyMap()
+        params: Map<String, String> = emptyMap(),
+        cookies: Map<String, String> = emptyMap(),
+        allowRedirects: Boolean = true
     ): NiceResponse = withContext(Dispatchers.IO) {
         val finalUrl = if (params.isNotEmpty()) {
             val builder = url.toHttpUrlOrNull()?.newBuilder()
@@ -67,6 +84,10 @@ object app {
 
         if (!referer.isNullOrBlank()) {
             reqBuilder.header("Referer", referer)
+        }
+        if (cookies.isNotEmpty()) {
+            val cookieHeader = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+            reqBuilder.header("Cookie", cookieHeader)
         }
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
 
@@ -87,8 +108,18 @@ object app {
         headers: Map<String, String> = emptyMap(),
         data: Map<String, String> = emptyMap(),
         json: Any? = null,
-        referer: String? = null
+        referer: String? = null,
+        params: Map<String, String> = emptyMap(),
+        cookies: Map<String, String> = emptyMap()
     ): NiceResponse = withContext(Dispatchers.IO) {
+        val finalUrl = if (params.isNotEmpty()) {
+            val builder = url.toHttpUrlOrNull()?.newBuilder()
+            if (builder != null) {
+                params.forEach { (k, v) -> builder.addQueryParameter(k, v) }
+                builder.build().toString()
+            } else url
+        } else url
+
         val body = when {
             json != null -> {
                 val jsonStr = if (json is String) json else Gson().toJson(json)
@@ -102,12 +133,16 @@ object app {
         }
 
         val reqBuilder = Request.Builder()
-            .url(url)
+            .url(finalUrl)
             .post(body)
             .header("User-Agent", headers["User-Agent"] ?: DEFAULT_USER_AGENT)
 
         if (!referer.isNullOrBlank()) {
             reqBuilder.header("Referer", referer)
+        }
+        if (cookies.isNotEmpty()) {
+            val cookieHeader = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+            reqBuilder.header("Cookie", cookieHeader)
         }
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
 
@@ -130,6 +165,14 @@ open class MainAPI {
     open var lang: String = "en"
     open val hasMainPage: Boolean = false
     open val hasQuickSearch: Boolean = false
+    open val hasChromecastSupport: Boolean = true
+    open val hasDownloadSupport: Boolean = true
+    open val instantLinkLoading: Boolean = false
+    open var sequentialMainPage: Boolean = false
+    open var sequentialMainPageDelay: Long = 0L
+    open var sequentialMainPageScrollDelay: Int = 0
+    open val vpnStatus: VPNStatus = VPNStatus.None
+    open val providerType: ProviderType = ProviderType.DirectProvider
     open val supportedTypes: Set<TvType> = setOf(TvType.Movie, TvType.TvSeries)
     open val mainPage: List<MainPageData> = emptyList()
 
@@ -232,6 +275,20 @@ open class MainAPI {
         ).apply(initializer)
     }
 
+    suspend fun newAnimeLoadResponse(
+        name: String,
+        url: String,
+        type: TvType,
+        initializer: suspend AnimeLoadResponse.() -> Unit = {}
+    ): AnimeLoadResponse {
+        return AnimeLoadResponse(
+            name = name,
+            url = fixUrl(url),
+            apiName = this.name,
+            type = type
+        ).apply { initializer() }
+    }
+
     fun newEpisode(
         data: Any?,
         initializer: Episode.() -> Unit = {}
@@ -271,17 +328,5 @@ suspend fun loadExtractor(
     subtitleCallback: (SubtitleFile) -> Unit,
     callback: (ExtractorLink) -> Unit
 ): Boolean {
-    if (url.endsWith(".m3u8", ignoreCase = true) || url.endsWith(".mp4", ignoreCase = true)) {
-        callback(
-            ExtractorLink(
-                source = "Direct",
-                name = "Direct Stream",
-                url = url,
-                referer = referer.orEmpty(),
-                isM3u8 = url.contains(".m3u8", ignoreCase = true)
-            )
-        )
-        return true
-    }
-    return false
+    return utilsLoadExtractor(url, referer, subtitleCallback, callback)
 }
