@@ -9,6 +9,7 @@ import com.bumptech.glide.Glide
 import com.bumptech.glide.load.resource.bitmap.CenterCrop
 import com.bumptech.glide.load.resource.bitmap.RoundedCorners
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
+import com.netflixclone.data.DemoData
 import com.netflixclone.data_models.MediaBsData
 import com.netflixclone.databinding.BottomSheetMediaDetailsBinding
 
@@ -18,7 +19,7 @@ class MediaDetailsBottomSheet(private val data: MediaBsData) : BottomSheetDialog
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
         savedInstanceState: Bundle?,
-    ): View? {
+    ): View {
         binding = BottomSheetMediaDetailsBinding.inflate(layoutInflater)
         return binding.root
     }
@@ -30,6 +31,12 @@ class MediaDetailsBottomSheet(private val data: MediaBsData) : BottomSheetDialog
 
     private fun setupUI() {
         binding.closeIcon.setOnClickListener { dismiss() }
+        binding.playLl.setOnClickListener {
+            val title = data.title?.takeIf { it.isNotBlank() } ?: "Nightflix"
+            val streamUrl = DemoData.getStreamUrlForMedia(data.mediaId, title)
+            PlayerActivity.start(requireContext(), title = title, streamUrl = streamUrl)
+            dismiss()
+        }
         binding.detailsButton.setOnClickListener {
             if (data.mediaType == "movie") {
                 val intent = Intent(activity, MovieDetailsActivity::class.java)
@@ -46,14 +53,7 @@ class MediaDetailsBottomSheet(private val data: MediaBsData) : BottomSheetDialog
     }
 
     private fun updateUI() {
-        if (data.mediaType == "movie") {
-            Glide.with(this).load(data.posterUrl).transform(CenterCrop(), RoundedCorners(8))
-                .into(binding.posterImage)
-            binding.titleText.text = data.title
-            binding.yearText.text = data.releaseYear
-            binding.runtimeText.visibility = View.GONE
-            binding.overviewText.text = data.overview
-        } else if (data.mediaType == "tv") {
+        if (data.mediaType == "movie" || data.mediaType == "tv") {
             Glide.with(this).load(data.posterUrl).transform(CenterCrop(), RoundedCorners(8))
                 .into(binding.posterImage)
             binding.titleText.text = data.title
