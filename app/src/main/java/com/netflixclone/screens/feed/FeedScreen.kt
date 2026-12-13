@@ -1,6 +1,5 @@
 package com.netflixclone.screens.feed
 
-import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.Configuration
 import androidx.compose.foundation.Image
@@ -16,7 +15,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.ripple.rememberRipple
 import androidx.compose.material3.*
@@ -40,7 +38,6 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
@@ -48,16 +45,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.netflixclone.R
-import com.netflixclone.data.DemoData
 import com.netflixclone.data.FeedItem
 import com.netflixclone.data.FeedViewModel
-import com.netflixclone.data_models.Media
-import com.netflixclone.extensions.toMediaBsData
+import com.netflixclone.plugins.PluginFeedOverlay
 import com.netflixclone.plugins.PluginManager
 import com.netflixclone.plugins.PluginRepository
 import com.netflixclone.plugins.PluginsActivity
-import com.netflixclone.screens.MediaDetailsBottomSheet
-import com.netflixclone.screens.PlayerActivity
+import com.netflixclone.plugins.handleFeedItemClick
+import com.netflixclone.plugins.handleFeedPlayClick
 import com.netflixclone.screens.PopularMoviesActivity
 import com.netflixclone.screens.PopularTvActivity
 import com.netflixclone.screens.SearchActivity
@@ -113,50 +108,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     val playFocusRequester = remember { FocusRequester() }
     var pluginsFocused by remember { mutableStateOf(false) }
     var searchFocused by remember { mutableStateOf(false) }
-    var switcherFocused by remember { mutableStateOf(false) }
     val safeHorizontalPadding = if (isTv) 24.dp else 0.dp
-
-    val handlePlayClick: (Media) -> Unit = remember {
-        { media ->
-            val (id, title) = when (media) {
-                is Media.Movie -> media.id to media.title
-                is Media.Tv -> media.id to media.name
-                else -> 0 to "Nightflix"
-            }
-            if (PluginRepository.isPluginMedia(id)) {
-                val bsData = when (media) {
-                    is Media.Movie -> media.toMediaBsData()
-                    is Media.Tv -> media.toMediaBsData()
-                    else -> null
-                }
-                if (bsData != null) {
-                    MediaDetailsBottomSheet.newInstance(bsData, autoPlay = true)
-                        .show(activity.supportFragmentManager, id.toString())
-                }
-            } else {
-                PlayerActivity.start(activity, title = title, streamUrl = DemoData.getStreamUrlForMedia(id, title))
-            }
-        }
-    }
-
-    val handleItemClick: (Media) -> Unit = remember {
-        { media ->
-            val bsData = when (media) {
-                is Media.Movie -> media.toMediaBsData()
-                is Media.Tv -> media.toMediaBsData()
-                else -> null
-            }
-            val id = when (media) {
-                is Media.Movie -> media.id
-                is Media.Tv -> media.id
-                else -> 0
-            }
-            if (bsData != null) {
-                MediaDetailsBottomSheet.newInstance(bsData)
-                    .show(activity.supportFragmentManager, id.toString())
-            }
-        }
-    }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
@@ -195,15 +147,14 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                             is FeedItem.Header -> FeedHeader(
                                 data = item.data,
                                 playFocusRequester = playFocusRequester,
-                                onPlayClick = handlePlayClick,
-                                onInfoClick = handleItemClick
+                                onPlayClick = { media -> handleFeedPlayClick(activity, media) },
+                                onInfoClick = { media -> handleFeedItemClick(activity, media) }
                             )
                             is FeedItem.HorizontalList -> FeedHorizontalList(
                                 item.title,
                                 item.data,
-                                item.isLarge,
-                                handleItemClick
-                            )
+                                item.isLarge
+                            ) { media -> handleFeedItemClick(activity, media) }
                         }
                     }
                 }
@@ -354,59 +305,19 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                 }
             }
 
-            if (isLoadingPluginFeed && activeProviderNames.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = if (isTv) 36.dp else 16.dp, bottom = 18.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xDD181822))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(14.dp), color = Color(0xFFE50914), strokeWidth = 2.dp)
-                    Text("Loading ${selectedProvider ?: "plugin"}...", color = Color.White, fontSize = 12.sp)
+            PluginFeedOverlay(
+                activity = activity,
+                isTv = isTv,
+                isLoading = isLoadingPluginFeed,
+                errorMessage = pluginErrorMessage,
+                providers = activeProviderNames,
+                selectedProvider = selectedProvider,
+                onProviderSelected = { chosen ->
+                    pluginManager.setSelectedProviderName(chosen)
+                    selectedProvider = chosen
+                    feedViewModel.fetchData(chosen)
                 }
-            } else if (!pluginErrorMessage.isNullOrBlank()) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = if (isTv) 36.dp else 16.dp, bottom = 18.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xEE2B1418))
-                        .border(1.dp, Color(0xFFE50914), RoundedCornerShape(14.dp))
-                        .clickable { showPluginErrorAlert(activity, pluginErrorMessage) }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Plugin Error (Tap to view)", color = Color(0xFFFF8A8A), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-
-            if (activeProviderNames.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = if (isTv) 36.dp else 16.dp, bottom = 16.dp)
-                        .height(44.dp)
-                        .graphicsLayer {
-                            val scale = if (switcherFocused) 1.06f else 1f
-                            scaleX = scale
-                            scaleY = scale
-                        }
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xF01C1C26))
-                        .border(
-                            width = if (switcherFocused) 2.dp else 1.dp,
-                            color = if (switcherFocused) Color.White else Color.White.copy(alpha = 0.22f),
-                            shape = RoundedCornerShape(14.dp)
-                        )
-                        .onFocusChanged { switcherFocused = it.isFocused }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = if (isTv) null else rememberRipple(bounded = true),
-                            onClick = {
-                                showProviderPickerDialog(
-                                    activity = activity,
-           
+            )
+        }
+    }
+}
