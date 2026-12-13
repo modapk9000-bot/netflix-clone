@@ -66,6 +66,24 @@ class PluginManager private constructor(context: Context) {
             .build()
     }
 
+    fun getSelectedProviderName(): String? {
+        val saved = prefs.getString(KEY_SELECTED_PROVIDER, null) ?: return null
+        val activeNames = getInstalledPlugins().filter { it.enabled }.map { it.name }
+        return if (activeNames.any { it.equals(saved, ignoreCase = true) }) {
+            saved
+        } else {
+            activeNames.firstOrNull()
+        }
+    }
+
+    fun setSelectedProviderName(name: String?) {
+        if (name.isNullOrBlank()) {
+            prefs.edit().remove(KEY_SELECTED_PROVIDER).apply()
+        } else {
+            prefs.edit().putString(KEY_SELECTED_PROVIDER, name).apply()
+        }
+    }
+
     fun getInstalledPlugins(): List<InstalledPlugin> {
         val raw = prefs.getString(KEY_PLUGINS, null) ?: return emptyList()
         return try {
@@ -357,6 +375,9 @@ class PluginManager private constructor(context: Context) {
         }
 
         savePlugins(currentList)
+        if (prefs.getString(KEY_SELECTED_PROVIDER, null).isNullOrBlank() && createdPlugins.isNotEmpty()) {
+            setSelectedProviderName(createdPlugins.first().name)
+        }
         return createdPlugins
     }
 
@@ -418,6 +439,7 @@ class PluginManager private constructor(context: Context) {
 
     companion object {
         private const val KEY_PLUGINS = "installed_plugins_json"
+        private const val KEY_SELECTED_PROVIDER = "selected_provider_name"
 
         @Volatile
         private var INSTANCE: PluginManager? = null
@@ -429,3 +451,4 @@ class PluginManager private constructor(context: Context) {
         }
     }
 }
+
