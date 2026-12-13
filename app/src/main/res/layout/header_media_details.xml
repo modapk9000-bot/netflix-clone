@@ -2,12 +2,12 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/container"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
     android:paddingHorizontal="8dp"
     tools:ignore="UnusedAttribute"
-    android:id="@+id/container"
     tools:targetApi="m">
 
     <TextView
@@ -85,8 +85,6 @@
                 android:textSize="12sp"
                 tools:text="8.8" />
         </LinearLayout>
-
-
     </LinearLayout>
 
     <LinearLayout
@@ -97,6 +95,8 @@
         android:background="@drawable/light_button_bg"
         android:clickable="true"
         android:focusable="true"
+        android:focusableInTouchMode="false"
+        android:foreground="@drawable/tv_focus_selector"
         android:gravity="center"
         android:orientation="horizontal">
 
@@ -124,9 +124,10 @@
         android:background="@drawable/dark_button_bg"
         android:clickable="true"
         android:focusable="true"
+        android:focusableInTouchMode="false"
+        android:foreground="@drawable/tv_focus_selector"
         android:gravity="center"
         android:orientation="horizontal">
-
 
         <ImageView
             android:layout_width="24dp"
@@ -149,29 +150,32 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
+        android:clickable="true"
+        android:ellipsize="end"
+        android:focusable="true"
+        android:focusableInTouchMode="false"
+        android:foreground="@drawable/tv_focus_selector"
         android:lineHeight="20sp"
+        android:maxLines="4"
         android:textColor="@color/white"
         android:textSize="14sp"
-        android:clickable="true"
-        android:focusable="true"
-        android:foreground="?attr/selectableItemBackgroundBorderless"
-        android:maxLines="4"
-        android:ellipsize="end"
-        tools:text="In a time when monsters walk the Earth, humanity’s fight for its future sets Godzilla and Kong on a collision course that will see the two most powerful forces of nature on the planet collide in a spectacular battle for the ages." />
+        tools:text="In a time when monsters walk the Earth, humanity’s fight for its future sets Godzilla and Kong on a collision course." />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:layout_marginTop="8dp">
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal">
 
         <LinearLayout
             android:id="@+id/mylist_ll"
             android:layout_width="80dp"
             android:layout_height="wrap_content"
+            android:background="?android:selectableItemBackgroundBorderless"
             android:clickable="true"
             android:focusable="true"
-            android:background="?android:selectableItemBackgroundBorderless"
+            android:focusableInTouchMode="false"
+            android:foreground="@drawable/tv_focus_selector"
             android:gravity="center"
             android:orientation="vertical"
             android:paddingVertical="12dp">
@@ -194,9 +198,11 @@
             android:id="@+id/rate_ll"
             android:layout_width="80dp"
             android:layout_height="wrap_content"
+            android:background="?android:selectableItemBackgroundBorderless"
             android:clickable="true"
             android:focusable="true"
-            android:background="?android:selectableItemBackgroundBorderless"
+            android:focusableInTouchMode="false"
+            android:foreground="@drawable/tv_focus_selector"
             android:gravity="center"
             android:orientation="vertical"
             android:paddingVertical="12dp">
@@ -219,9 +225,11 @@
             android:id="@+id/share_ll"
             android:layout_width="80dp"
             android:layout_height="wrap_content"
+            android:background="?android:selectableItemBackgroundBorderless"
             android:clickable="true"
             android:focusable="true"
-            android:background="?android:selectableItemBackgroundBorderless"
+            android:focusableInTouchMode="false"
+            android:foreground="@drawable/tv_focus_selector"
             android:gravity="center"
             android:orientation="vertical"
             android:paddingVertical="12dp">
