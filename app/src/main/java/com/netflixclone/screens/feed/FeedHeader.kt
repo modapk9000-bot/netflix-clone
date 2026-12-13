@@ -18,6 +18,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -40,7 +42,11 @@ import com.netflixclone.extensions.getPosterUrl
 import com.netflixclone.helpers.getGenresText
 
 @Composable
-fun FeedHeader(data: Media, onInfoClick: (Media) -> Unit) {
+fun FeedHeader(
+    data: Media,
+    playFocusRequester: FocusRequester = remember { FocusRequester() },
+    onInfoClick: (Media) -> Unit,
+) {
     val configuration = LocalConfiguration.current
     val isTv = remember(configuration) {
         (configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION ||
@@ -185,6 +191,7 @@ fun FeedHeader(data: Media, onInfoClick: (Media) -> Unit) {
                             color = if (playFocused) colorResource(R.color.red) else Color.Transparent,
                             shape = RoundedCornerShape(4.dp)
                         )
+                        .focusRequester(playFocusRequester)
                         .onFocusChanged { playFocused = it.isFocused }
                         .clickable(
                             interactionSource = playInteraction,
@@ -277,4 +284,3 @@ fun FeedHeaderPreview() {
         FeedHeader(sampleMovie) {}
     }
 }
-
