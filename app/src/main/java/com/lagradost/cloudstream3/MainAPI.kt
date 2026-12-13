@@ -13,11 +13,14 @@ import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
 fun mainPageOf(vararg elements: Pair<String, String>): List<MainPageData> {
@@ -75,12 +78,23 @@ suspend fun <A, B> Iterable<A>.apmap(f: suspend (A) -> B): List<B> = coroutineSc
     map { async { f(it) } }.awaitAll()
 }
 
+data class NiceFile(
+    val name: String,
+    val fileName: String,
+    val body: RequestBody
+)
+
 data class NiceResponse(
     val url: String,
     val code: Int,
     val text: String,
-    val headers: Map<String, String>
+    val headers: Map<String, String>,
+    val cookies: Map<String, String> = emptyMap(),
+    val bytes: ByteArray = text.toByteArray(Charsets.UTF_8)
 ) {
+    val isSuccessful: Boolean
+        get() = code in 200..299
+
     val document: Document by lazy { Jsoup.parse(text, url) }
 
     inline fun <reified T> parsed(): T {
@@ -96,22 +110,74 @@ object app {
     const val DEFAULT_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
+    var defaultCacheTime: Int = 0
+    var defaultCacheUnit: TimeUnit = TimeUnit.MINUTES
+    var defaultTimeOut: Long = 15L
+
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
     }
 
+    private fun buildClient(
+        allowRedirects: Boolean,
+        timeout: Long,
+        interceptor: Interceptor?,
+        proxy: Proxy?
+    ): OkHttpClient {
+        val needsCustom = !allowRedirects || timeout != 15L || interceptor != null || proxy != null
+        if (!needsCustom) return client
+        return client.newBuilder().apply {
+            followRedirects(allowRedirects)
+            followSslRedirects(allowRedirects)
+            if (timeout > 0) {
+                connectTimeout(timeout, TimeUnit.SECONDS)
+                readTimeout(timeout, TimeUnit.SECONDS)
+            }
+            if (interceptor != null) {
+                addInterceptor(interceptor)
+            }
+            if (proxy != null) {
+                proxy(proxy)
+            }
+        }.build()
+    }
+
+    private fun parseCookiesFromHeaders(setCookieValues: List<String>): Map<String, String> {
+        if (setCookieValues.isEmpty()) return emptyMap()
+        val result = mutableMapOf<String, String>()
+        for (raw in setCookieValues) {
+            val firstPart = raw.substringBefore(';').trim()
+            val eqIndex = firstPart.indexOf('=')
+            if (eqIndex > 0) {
+                val key = firstPart.substring(0, eqIndex).trim()
+                val value = firstPart.substring(eqIndex + 1).trim()
+                if (key.isNotEmpty()) {
+                    result[key] = value
+                }
+            }
+        }
+        return result
+    }
+
     suspend fun get(
         url: String,
-        headers: Map<String, String> = emptyMap(),
+        headers: Map<String, String> = mapOf(),
         referer: String? = null,
-        params: Map<String, String> = emptyMap(),
-        cookies: Map<String, String> = emptyMap(),
-        allowRedirects: Boolean = true
+        params: Map<String, String> = mapOf(),
+        cookies: Map<String, String> = mapOf(),
+        allowRedirects: Boolean = true,
+        cacheTime: Int = defaultCacheTime,
+        cacheUnit: TimeUnit = defaultCacheUnit,
+        timeout: Long = defaultTimeOut,
+        interceptor: Interceptor? = null,
+        verify: Boolean = true,
+        proxy: Proxy? = null,
+        allowUrlEncoding: Boolean = false
     ): NiceResponse = withContext(Dispatchers.IO) {
         val finalUrl = if (params.isNotEmpty()) {
             val builder = url.toHttpUrlOrNull()?.newBuilder()
@@ -132,28 +198,47 @@ object app {
             val cookieHeader = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
             reqBuilder.header("Cookie", cookieHeader)
         }
-        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+        headers.forEach { (k, v) ->
+            if (!k.equals("User-Agent", ignoreCase = true)) {
+                reqBuilder.header(k, v)
+            }
+        }
 
-        client.newCall(reqBuilder.build()).execute().use { resp ->
-            val bodyStr = resp.body?.string().orEmpty()
+        val activeClient = buildClient(allowRedirects, timeout, interceptor, proxy)
+        activeClient.newCall(reqBuilder.build()).execute().use { resp ->
+            val rawBytes = resp.body?.bytes() ?: ByteArray(0)
+            val bodyStr = String(rawBytes, Charsets.UTF_8)
             val respHeaders = resp.headers.toMultimap().mapValues { it.value.joinToString(", ") }
+            val respCookies = parseCookiesFromHeaders(resp.headers.values("Set-Cookie"))
             NiceResponse(
                 url = resp.request.url.toString(),
                 code = resp.code,
                 text = bodyStr,
-                headers = respHeaders
+                headers = respHeaders,
+                cookies = respCookies,
+                bytes = rawBytes
             )
         }
     }
 
     suspend fun post(
         url: String,
-        headers: Map<String, String> = emptyMap(),
-        data: Map<String, String> = emptyMap(),
-        json: Any? = null,
+        headers: Map<String, String> = mapOf(),
         referer: String? = null,
-        params: Map<String, String> = emptyMap(),
-        cookies: Map<String, String> = emptyMap()
+        params: Map<String, String> = mapOf(),
+        cookies: Map<String, String> = mapOf(),
+        data: Map<String, String> = mapOf(),
+        files: List<NiceFile> = listOf(),
+        json: Any? = null,
+        requestBody: RequestBody? = null,
+        allowRedirects: Boolean = true,
+        cacheTime: Int = defaultCacheTime,
+        cacheUnit: TimeUnit = defaultCacheUnit,
+        timeout: Long = defaultTimeOut,
+        interceptor: Interceptor? = null,
+        verify: Boolean = true,
+        proxy: Proxy? = null,
+        allowUrlEncoding: Boolean = false
     ): NiceResponse = withContext(Dispatchers.IO) {
         val finalUrl = if (params.isNotEmpty()) {
             val builder = url.toHttpUrlOrNull()?.newBuilder()
@@ -163,10 +248,17 @@ object app {
             } else url
         } else url
 
-        val body = when {
+        val body: RequestBody = when {
+            requestBody != null -> requestBody
             json != null -> {
                 val jsonStr = if (json is String) json else AppUtils.toJson(json)
                 jsonStr.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
+            }
+            files.isNotEmpty() -> {
+                MultipartBody.Builder().setType(MultipartBody.FORM).apply {
+                    data.forEach { (k, v) -> addFormDataPart(k, v) }
+                    files.forEach { f -> addFormDataPart(f.name, f.fileName, f.body) }
+                }.build()
             }
             else -> {
                 FormBody.Builder().apply {
@@ -187,16 +279,25 @@ object app {
             val cookieHeader = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
             reqBuilder.header("Cookie", cookieHeader)
         }
-        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+        headers.forEach { (k, v) ->
+            if (!k.equals("User-Agent", ignoreCase = true)) {
+                reqBuilder.header(k, v)
+            }
+        }
 
-        client.newCall(reqBuilder.build()).execute().use { resp ->
-            val bodyStr = resp.body?.string().orEmpty()
+        val activeClient = buildClient(allowRedirects, timeout, interceptor, proxy)
+        activeClient.newCall(reqBuilder.build()).execute().use { resp ->
+            val rawBytes = resp.body?.bytes() ?: ByteArray(0)
+            val bodyStr = String(rawBytes, Charsets.UTF_8)
             val respHeaders = resp.headers.toMultimap().mapValues { it.value.joinToString(", ") }
+            val respCookies = parseCookiesFromHeaders(resp.headers.values("Set-Cookie"))
             NiceResponse(
                 url = resp.request.url.toString(),
                 code = resp.code,
                 text = bodyStr,
-                headers = respHeaders
+                headers = respHeaders,
+                cookies = respCookies,
+                bytes = rawBytes
             )
         }
     }
