@@ -1,10 +1,13 @@
 package com.lagradost.cloudstream3
 
 import android.util.Base64
-import com.google.gson.Gson
+import com.lagradost.cloudstream3.utils.AppUtils
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.loadExtractor as utilsLoadExtractor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -28,6 +31,14 @@ fun base64Encode(array: ByteArray): String {
     return String(Base64.encode(array, Base64.NO_WRAP), Charsets.UTF_8)
 }
 
+fun httpsify(url: String): String {
+    return if (url.startsWith("//")) "https:$url" else url
+}
+
+suspend fun <A, B> Iterable<A>.apmap(f: suspend (A) -> B): List<B> = coroutineScope {
+    map { async { f(it) } }.awaitAll()
+}
+
 data class NiceResponse(
     val url: String,
     val code: Int,
@@ -37,15 +48,11 @@ data class NiceResponse(
     val document: Document by lazy { Jsoup.parse(text, url) }
 
     inline fun <reified T> parsed(): T {
-        return Gson().fromJson(text, T::class.java)
+        return AppUtils.parseJson(text)
     }
 
     inline fun <reified T> parsedSafe(): T? {
-        return try {
-            Gson().fromJson(text, T::class.java)
-        } catch (_: Throwable) {
-            null
-        }
+        return AppUtils.tryParseJson(text)
     }
 }
 
@@ -122,7 +129,7 @@ object app {
 
         val body = when {
             json != null -> {
-                val jsonStr = if (json is String) json else Gson().toJson(json)
+                val jsonStr = if (json is String) json else AppUtils.toJson(json)
                 jsonStr.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
             }
             else -> {
@@ -330,3 +337,4 @@ suspend fun loadExtractor(
 ): Boolean {
     return utilsLoadExtractor(url, referer, subtitleCallback, callback)
 }
+
