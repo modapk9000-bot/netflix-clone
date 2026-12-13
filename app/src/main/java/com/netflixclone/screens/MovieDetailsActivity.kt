@@ -9,6 +9,7 @@ import com.bumptech.glide.load.resource.bitmap.CenterCrop
 import com.google.android.material.tabs.TabLayout
 import com.netflixclone.adapters.MoviesAdapter
 import com.netflixclone.adapters.VideosController
+import com.netflixclone.data.DemoData
 import com.netflixclone.data.MovieDetailsViewModel
 import com.netflixclone.data_models.Movie
 import com.netflixclone.data_models.Video
@@ -57,6 +58,14 @@ class MovieDetailsActivity : BaseActivity() {
             .show(supportFragmentManager, item.id.toString())
     }
 
+    private fun openPlayer() {
+        val details = movieDetailsViewModel.details.value?.data
+        val id = details?.id ?: movieId ?: 0
+        val title = details?.title ?: "Nightflix"
+        val streamUrl = DemoData.getStreamUrlForMedia(id, title)
+        PlayerActivity.start(this, title = title, streamUrl = streamUrl)
+    }
+
     private fun setupUI() {
         binding.toolbar.setNavigationOnClickListener { finish() }
         binding.loader.root.show()
@@ -64,6 +73,8 @@ class MovieDetailsActivity : BaseActivity() {
         binding.youtubePlayerView.hide()
         binding.thumbnail.container.hide()
         binding.thumbnail.playContainer.setOnClickListener { replayVideo() }
+
+        binding.header.playLl.setOnClickListener { openPlayer() }
 
         binding.header.overviewText.setOnClickListener {
             binding.header.overviewText.maxLines = 10
@@ -115,7 +126,6 @@ class MovieDetailsActivity : BaseActivity() {
 
     @SuppressLint("NotifyDataSetChanged")
     private fun updateDetails(details: MovieDetailsResponse) {
-        // Basic details
         Glide.with(this).load(details.getBackdropUrl()).transform(CenterCrop())
             .into(binding.thumbnail.backdropImage)
         binding.header.titleText.text = details.title
@@ -124,11 +134,9 @@ class MovieDetailsActivity : BaseActivity() {
         binding.header.runtimeText.text = details.getRunTime()
         binding.header.ratingText.text = details.voteAverage.toString()
 
-        // Similar movies
         similarMoviesItemsAdapter.submitList(details.similar.results)
         similarMoviesItemsAdapter.notifyDataSetChanged()
 
-        // Videos
         checkAndLoadVideo(details.videos.results)
         videosController.setData(details.videos.results)
     }
