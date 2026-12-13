@@ -171,6 +171,10 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                                     scaleY = scale
                                 }
                                 .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (searchFocused) Color.White.copy(alpha = 0.18f)
+                                    else Color.Transparent
+                                )
                                 .border(
                                     width = if (searchFocused) 2.dp else 0.dp,
                                     color = if (searchFocused) Color.White else Color.Transparent,
@@ -187,7 +191,8 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                             Icon(
                                 imageVector = Icons.Filled.Search,
                                 contentDescription = "Search",
-                                tint = colorResource(R.color.text_primary)
+                                modifier = Modifier.size(24.dp),
+                                tint = Color.White
                             )
                         }
                     },
@@ -250,3 +255,4 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
         }
     )
 }
+
