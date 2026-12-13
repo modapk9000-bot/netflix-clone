@@ -2,26 +2,29 @@ package com.netflixclone.screens.feed
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.Button
-import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Text
 import androidx.compose.material.ripple.rememberRipple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -38,16 +41,30 @@ import com.netflixclone.helpers.getGenresText
 fun FeedHeader(data: Media, onInfoClick: (Media) -> Unit) {
     val (posterUrl, genresText) = remember(data) {
         when (data) {
-            is Media.Movie -> Pair(data.getPosterUrl(ImageSize.ORIGINAL),
-                getGenresText(data.genreIds))
-            is Media.Tv -> Pair(data.getPosterUrl(ImageSize.ORIGINAL), getGenresText(data.genreIds))
+            is Media.Movie -> Pair(
+                data.getPosterUrl(ImageSize.ORIGINAL),
+                getGenresText(data.genreIds)
+            )
+            is Media.Tv -> Pair(
+                data.getPosterUrl(ImageSize.ORIGINAL),
+                getGenresText(data.genreIds)
+            )
             else -> Pair(null, null)
         }
     }
 
-    Box(Modifier
-        .fillMaxWidth()
-        .aspectRatio(0.7f)
+    var myListFocused by remember { mutableStateOf(false) }
+    var playFocused by remember { mutableStateOf(false) }
+    var infoFocused by remember { mutableStateOf(false) }
+
+    val myListInteraction = remember { MutableInteractionSource() }
+    val playInteraction = remember { MutableInteractionSource() }
+    val infoInteraction = remember { MutableInteractionSource() }
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .aspectRatio(0.7f)
     ) {
         AsyncImage(
             model = posterUrl,
@@ -94,13 +111,30 @@ fun FeedHeader(data: Media, onInfoClick: (Media) -> Unit) {
             )
 
             Row(
-                modifier = Modifier.padding(top = 8.dp),
+                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(
                     modifier = Modifier
                         .width(80.dp)
+                        .graphicsLayer {
+                            val scale = if (myListFocused) 1.05f else 1f
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                        .clip(RoundedCornerShape(8.dp))
+                        .border(
+                            width = if (myListFocused) 2.dp else 0.dp,
+                            color = if (myListFocused) Color.White else Color.Transparent,
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        .onFocusChanged { myListFocused = it.isFocused }
+                        .clickable(
+                            interactionSource = myListInteraction,
+                            indication = rememberRipple(),
+                            onClick = {}
+                        )
                         .padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -124,13 +158,24 @@ fun FeedHeader(data: Media, onInfoClick: (Media) -> Unit) {
                 Row(
                     modifier = Modifier
                         .padding(horizontal = 32.dp)
-                        .height(32.dp)
+                        .height(34.dp)
+                        .graphicsLayer {
+                            val scale = if (playFocused) 1.05f else 1f
+                            scaleX = scale
+                            scaleY = scale
+                        }
                         .clip(RoundedCornerShape(4.dp))
                         .background(Color.White)
+                        .border(
+                            width = if (playFocused) 2.5.dp else 0.dp,
+                            color = if (playFocused) colorResource(R.color.red) else Color.Transparent,
+                            shape = RoundedCornerShape(4.dp)
+                        )
+                        .onFocusChanged { playFocused = it.isFocused }
                         .clickable(
-                            interactionSource = MutableInteractionSource(),
+                            interactionSource = playInteraction,
                             indication = rememberRipple(bounded = false, color = Color.DarkGray),
-                            onClick = {}
+                            onClick = { onInfoClick(data) }
                         )
                         .padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.Center,
@@ -155,9 +200,20 @@ fun FeedHeader(data: Media, onInfoClick: (Media) -> Unit) {
                 Column(
                     modifier = Modifier
                         .width(80.dp)
+                        .graphicsLayer {
+                            val scale = if (infoFocused) 1.05f else 1f
+                            scaleX = scale
+                            scaleY = scale
+                        }
                         .clip(RoundedCornerShape(8.dp))
+                        .border(
+                            width = if (infoFocused) 2.dp else 0.dp,
+                            color = if (infoFocused) Color.White else Color.Transparent,
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        .onFocusChanged { infoFocused = it.isFocused }
                         .clickable(
-                            interactionSource = MutableInteractionSource(),
+                            interactionSource = infoInteraction,
                             indication = rememberRipple(),
                             onClick = { onInfoClick(data) }
                         )
@@ -199,9 +255,11 @@ val sampleMovie = Media.Movie(
 @Composable
 @Preview
 fun FeedHeaderPreview() {
-    Box(Modifier
-        .width(411.dp)
-        .height(731.dp)) {
+    Box(
+        Modifier
+            .width(411.dp)
+            .height(731.dp)
+    ) {
         FeedHeader(sampleMovie) {}
     }
 }
