@@ -6,20 +6,25 @@ plugins {
 }
 
 def localProperties = new Properties()
-localProperties.load(new FileInputStream(rootProject.file("local.properties")))
+def localPropertiesFile = rootProject.file("local.properties")
+if (localPropertiesFile.exists()) {
+    localPropertiesFile.withInputStream { localProperties.load(it) }
+}
+def tmdbApiKey = (localProperties.getProperty("api_key") ?: System.getenv("TMDB_API_KEY") ?: "").trim()
 
 android {
-    compileSdkVersion 33
+    namespace "com.netflixclone"
+    compileSdk 34
 
     defaultConfig {
-        applicationId "com.netflixclone"
-        minSdkVersion 21
-        targetSdkVersion 33
+        applicationId "com.nightflix.app"
+        minSdk 24
+        targetSdk 34
         versionCode 2
         versionName "1.1"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "API_KEY", "\"${localProperties['api_key']}\"")
+        buildConfigField("String", "API_KEY", "\"${tmdbApiKey}\"")
         buildConfigField("boolean", "STETHO_ENABLED", "false")
     }
 
@@ -33,60 +38,61 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_11
-        targetCompatibility JavaVersion.VERSION_11
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
     }
     kotlinOptions {
-        jvmTarget = '1.8'
+        jvmTarget = '17'
     }
     buildFeatures {
+        buildConfig true
         viewBinding true
         compose true
     }
     composeOptions {
-        kotlinCompilerExtensionVersion = "1.3.2"
+        kotlinCompilerExtensionVersion = "1.5.14"
     }
 }
 
 dependencies {
     // Basic
     implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlin_version"
-    implementation 'androidx.core:core-ktx:1.9.0'
-    implementation 'androidx.appcompat:appcompat:1.5.1'
+    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
 
     // UI
-    implementation 'com.google.android.material:material:1.7.0'
-    implementation 'androidx.recyclerview:recyclerview:1.2.1'
+    implementation 'com.google.android.material:material:1.12.0'
+    implementation 'androidx.recyclerview:recyclerview:1.3.2'
     implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
     implementation "androidx.percentlayout:percentlayout:1.0.0"
     implementation 'com.github.devendroid:ReadMoreOption:1.0.2'
-    implementation 'com.github.rubensousa:gravitysnaphelper:2.2.1'
-    implementation "com.airbnb.android:epoxy:4.5.0"
-    kapt "com.airbnb.android:epoxy-processor:4.5.0"
-    implementation 'com.airbnb.android:epoxy-paging:4.5.0'
+    implementation 'com.github.rubensousa:gravitysnaphelper:2.2.2'
+    implementation "com.airbnb.android:epoxy:5.1.4"
+    kapt "com.airbnb.android:epoxy-processor:5.1.4"
+    implementation 'com.airbnb.android:epoxy-paging:5.1.4'
     implementation 'com.facebook.shimmer:shimmer:0.5.0'
 
     // Network
     implementation 'com.squareup.retrofit2:retrofit:2.9.0'
     implementation 'com.squareup.retrofit2:converter-moshi:2.9.0'
-    implementation 'com.squareup.moshi:moshi-kotlin:1.11.0'
-    implementation 'com.squareup.moshi:moshi-adapters:1.12.0'
-    implementation 'com.github.bumptech.glide:glide:4.12.0'
+    implementation 'com.squareup.moshi:moshi-kotlin:1.15.1'
+    implementation 'com.squareup.moshi:moshi-adapters:1.15.1'
+    implementation 'com.github.bumptech.glide:glide:4.16.0'
     implementation "androidx.paging:paging-runtime-ktx:3.1.1"
 
     // Debug
-    debugImplementation 'com.facebook.stetho:stetho:1.5.0'
-    debugImplementation 'com.facebook.stetho:stetho-okhttp3:1.5.0'
+    debugImplementation 'com.facebook.stetho:stetho:1.6.0'
+    debugImplementation 'com.facebook.stetho:stetho-okhttp3:1.6.0'
 
     // Kotlin
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.6.4")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.6.4")
-    implementation 'androidx.activity:activity-ktx:1.6.1'
-    implementation 'androidx.fragment:fragment-ktx:1.5.4'
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation 'androidx.activity:activity-ktx:1.9.0'
+    implementation 'androidx.fragment:fragment-ktx:1.8.1'
 
-    //Lifecycle scopes, ViewModel
-    implementation "androidx.lifecycle:lifecycle-runtime-ktx:2.5.1"
-    implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.5.1'
+    // Lifecycle scopes, ViewModel
+    implementation "androidx.lifecycle:lifecycle-runtime-ktx:2.8.3"
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.3'
     implementation 'androidx.legacy:legacy-support-v4:1.0.0'
     implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
 
@@ -94,30 +100,30 @@ dependencies {
     implementation 'com.pierfrancescosoffritti.androidyoutubeplayer:core:12.1.0'
 
     // Hilt
-    implementation 'com.google.dagger:hilt-android:2.44'
-    kapt 'com.google.dagger:hilt-android-compiler:2.44'
+    implementation 'com.google.dagger:hilt-android:2.51.1'
+    kapt 'com.google.dagger:hilt-android-compiler:2.51.1'
 
     // Compose
-    def composeBom = platform('androidx.compose:compose-bom:2022.10.00')
+    def composeBom = platform('androidx.compose:compose-bom:2024.06.00')
     implementation composeBom
     implementation 'androidx.compose.material:material'
-    implementation "androidx.compose.material3:material3:1.0.1"
-    implementation "androidx.compose.material3:material3-window-size-class:1.0.1"
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material3:material3-window-size-class'
 
     implementation 'androidx.compose.ui:ui-tooling-preview'
     debugImplementation 'androidx.compose.ui:ui-tooling'
 
-    implementation 'androidx.activity:activity-compose:1.6.1'
-    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.5.1'
+    implementation 'androidx.activity:activity-compose:1.9.0'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.3'
     implementation 'androidx.compose.runtime:runtime-livedata'
 
-    implementation "io.coil-kt:coil-compose:2.2.2"
+    implementation "io.coil-kt:coil-compose:2.6.0"
     implementation "androidx.paging:paging-compose:1.0.0-alpha17"
 
     // Tests
     testImplementation 'junit:junit:4.13.2'
-    androidTestImplementation 'androidx.test.ext:junit:1.1.3'
-    androidTestImplementation 'androidx.test.espresso:espresso-core:3.4.0'
+    androidTestImplementation 'androidx.test.ext:junit:1.1.5'
+    androidTestImplementation 'androidx.test.espresso:espresso-core:3.5.1'
 }
 
 // Allow references to generated code
