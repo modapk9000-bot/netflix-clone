@@ -25,7 +25,7 @@ sealed class FeedItem {
 class FeedViewModel @Inject constructor() : ViewModel() {
     var feedItemsSourceFactory: FeedItemsSourceFactory? = null
 
-    var feedList = mutableStateOf(Resource<List<FeedItem>>())
+    var feedList = mutableStateOf(Resource(data = buildDemoFeed()))
         private set
 
     fun getFeedPagedList(): LiveData<PagedList<com.netflixclone.data_models.FeedItem>> {
@@ -41,55 +41,78 @@ class FeedViewModel @Inject constructor() : ViewModel() {
             .build()
     }
 
+    private fun buildDemoFeed(): List<FeedItem> {
+        return listOf(
+            FeedItem.Header(DemoData.heroMedia),
+            FeedItem.HorizontalList(
+                "Popular Movies",
+                DemoData.movies.map { it.toMediaMovie() },
+            ),
+            FeedItem.HorizontalList(
+                "Only on Nightflix",
+                DemoData.tvShows.map { it.toMediaTvShow() },
+                true,
+            ),
+            FeedItem.HorizontalList(
+                "Blockbuster Action",
+                DemoData.actionMovies.map { it.toMediaMovie() },
+                false,
+            ),
+            FeedItem.HorizontalList(
+                "Popular TV Shows",
+                DemoData.tvShows.map { it.toMediaTvShow() },
+                false,
+            ),
+            FeedItem.HorizontalList(
+                "Top Trending",
+                DemoData.trendingMedia,
+                true,
+            ),
+        )
+    }
+
     fun fetchData() = viewModelScope.launch(Dispatchers.IO) {
-        feedList.value = Resource(isLoading = true)
         val trendingFirstDeferred = async { fetchTrendingFirst() }
         val popularMoviesDeferred = async { fetchPopularMovies() }
-        val netflixTvShowsDeferred = async { discoverNetflixTvShows() }
+        val nightflixTvShowsDeferred = async { discoverNightflixTvShows() }
         val actionMoviesDeferred = async { discoverActionMovies() }
         val popularTvShowsDeferred = async { fetchPopularTvShows() }
         val trendingDeferred = async { fetchTrending() }
 
-        val trendingFirst = trendingFirstDeferred.await()
-        val popularMovies = popularMoviesDeferred.await()
-        val netflixTvShows = netflixTvShowsDeferred.await()
-        val actionMovies = actionMoviesDeferred.await()
-        val popularTvShows = popularTvShowsDeferred.await()
-        val trending = trendingDeferred.await()
+        val trendingFirst = trendingFirstDeferred.await() ?: DemoData.heroMedia
+        val popularMovies = popularMoviesDeferred.await().orEmpty().ifEmpty { DemoData.movies }
+        val nightflixTvShows = nightflixTvShowsDeferred.await().orEmpty().ifEmpty { DemoData.tvShows }
+        val actionMovies = actionMoviesDeferred.await().orEmpty().ifEmpty { DemoData.actionMovies }
+        val popularTvShows = popularTvShowsDeferred.await().orEmpty().ifEmpty { DemoData.tvShows }
+        val trending = trendingDeferred.await().orEmpty().ifEmpty { DemoData.trendingMedia }
 
-        val results = mutableListOf<FeedItem>()
-
-        if (trendingFirst != null) {
-            results.add(FeedItem.Header(trendingFirst))
-        }
-        if (popularMovies != null) {
-            results.add(FeedItem.HorizontalList("Popular Movies",
-                popularMovies.map { it.toMediaMovie() }))
-        }
-        if (netflixTvShows != null) {
-            results.add(FeedItem.HorizontalList(
-                "Only on Netflix",
-                netflixTvShows.map { it.toMediaTvShow() },
-                true
-            ))
-        }
-        if (actionMovies != null) {
-            results.add(FeedItem.HorizontalList(
+        val results = listOf(
+            FeedItem.Header(trendingFirst),
+            FeedItem.HorizontalList(
+                "Popular Movies",
+                popularMovies.map { it.toMediaMovie() },
+            ),
+            FeedItem.HorizontalList(
+                "Only on Nightflix",
+                nightflixTvShows.map { it.toMediaTvShow() },
+                true,
+            ),
+            FeedItem.HorizontalList(
                 "Blockbuster Action",
                 actionMovies.map { it.toMediaMovie() },
-                false
-            ))
-        }
-        if (popularTvShows != null) {
-            results.add(FeedItem.HorizontalList(
-                "Popular Tv Shows",
+                false,
+            ),
+            FeedItem.HorizontalList(
+                "Popular TV Shows",
                 popularTvShows.map { it.toMediaTvShow() },
-                false
-            ))
-        }
-        if (trending != null) {
-            results.add(FeedItem.HorizontalList("Top Trending", trending, true))
-        }
+                false,
+            ),
+            FeedItem.HorizontalList(
+                "Top Trending",
+                trending,
+                true,
+            ),
+        )
         feedList.value = Resource(data = results)
     }
 
@@ -125,7 +148,7 @@ class FeedViewModel @Inject constructor() : ViewModel() {
         }
     }
 
-    private suspend fun discoverNetflixTvShows(): List<TvShow>? {
+    private suspend fun discoverNightflixTvShows(): List<TvShow>? {
         return try {
             MediaRepository.discoverTvShows(
                 voteCountGreater = 5000,
