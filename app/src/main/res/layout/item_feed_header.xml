@@ -29,7 +29,6 @@
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="0.7" />
-
     </LinearLayout>
 
     <LinearLayout
@@ -72,6 +71,8 @@
                     android:background="?selectableItemBackground"
                     android:clickable="true"
                     android:focusable="true"
+                    android:focusableInTouchMode="false"
+                    android:foreground="@drawable/tv_focus_selector"
                     android:gravity="center"
                     android:orientation="vertical"
                     android:paddingVertical="8dp">
@@ -95,12 +96,17 @@
                     android:layout_height="32dp"
                     android:layout_gravity="center_vertical"
                     android:layout_marginHorizontal="24dp"
+                    android:focusable="false"
                     app:cardBackgroundColor="@color/white">
 
                     <LinearLayout
                         android:id="@+id/play_button"
                         android:layout_width="wrap_content"
                         android:layout_height="match_parent"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:focusableInTouchMode="false"
+                        android:foreground="@drawable/tv_focus_selector"
                         android:gravity="center"
                         android:orientation="horizontal"
                         android:paddingHorizontal="12dp">
@@ -129,6 +135,8 @@
                     android:background="?selectableItemBackground"
                     android:clickable="true"
                     android:focusable="true"
+                    android:focusableInTouchMode="false"
+                    android:foreground="@drawable/tv_focus_selector"
                     android:gravity="center"
                     android:orientation="vertical"
                     android:paddingVertical="8dp">
@@ -146,12 +154,7 @@
                         android:text="Info"
                         android:textSize="12sp" />
                 </LinearLayout>
-
-
             </LinearLayout>
-
         </LinearLayout>
-
-
     </LinearLayout>
 </FrameLayout>
