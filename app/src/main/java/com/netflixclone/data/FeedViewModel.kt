@@ -29,6 +29,12 @@ class FeedViewModel @Inject constructor() : ViewModel() {
     var feedList = mutableStateOf(Resource(data = buildDemoFeed()))
         private set
 
+    var isLoadingPluginFeed = mutableStateOf(false)
+        private set
+
+    var pluginErrorMessage = mutableStateOf<String?>(null)
+        private set
+
     fun getFeedPagedList(): LiveData<PagedList<com.netflixclone.data_models.FeedItem>> {
         feedItemsSourceFactory = FeedItemsSourceFactory(viewModelScope)
         return LivePagedListBuilder(feedItemsSourceFactory!!, getPagedListConfig()).build()
@@ -72,20 +78,22 @@ class FeedViewModel @Inject constructor() : ViewModel() {
         )
     }
 
-    fun fetchData() = viewModelScope.launch(Dispatchers.IO) {
-        // 1. First load content from active .cs3 plugins
+    fun fetchData(selectedProviderName: String? = null) = viewModelScope.launch(Dispatchers.IO) {
+        isLoadingPluginFeed.value = true
         val pluginRows = try {
-            PluginRepository.fetchHomeRows()
-        } catch (_: Throwable) {
+            PluginRepository.fetchHomeRows(selectedProviderName = selectedProviderName)
+        } catch (t: Throwable) {
+            PluginRepository.lastPluginError = "${t.javaClass.name}: ${t.message}"
             emptyList()
         }
+        isLoadingPluginFeed.value = false
+        pluginErrorMessage.value = PluginRepository.lastPluginError
 
         if (pluginRows.isNotEmpty()) {
             feedList.value = Resource(data = pluginRows)
             return@launch
         }
 
-        // 2. Fallback to TMDB / DemoData if no active .cs3 plugins are enabled
         val trendingFirstDeferred = async { fetchTrendingFirst() }
         val popularMoviesDeferred = async { fetchPopularMovies() }
         val nightflixTvShowsDeferred = async { discoverNightflixTvShows() }
@@ -205,4 +213,3 @@ class FeedViewModel @Inject constructor() : ViewModel() {
         }
     }
 }
-
