@@ -53,5 +53,11 @@
             android:name=".screens.SearchActivity"
             android:configChanges="uiMode|orientation|screenSize"
             android:exported="false" />
+        <activity
+            android:name=".screens.PlayerActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/AppTheme" />
     </application>
 </manifest>
