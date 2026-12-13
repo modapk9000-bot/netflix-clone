@@ -1,6 +1,10 @@
 package com.netflixclone.screens
 
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.Fragment
 import com.netflixclone.R
@@ -19,7 +23,6 @@ class BottomNavActivity : BaseActivity() {
     private var activeFragment: Fragment = feedFragment
 
     override fun onCreate(savedInstanceState: Bundle?) {
-//        setTheme(R.style.AppTheme)
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
@@ -27,6 +30,7 @@ class BottomNavActivity : BaseActivity() {
         setContentView(binding.root)
 
         setupUI()
+        setupTvRemoteNavigation()
     }
 
     private fun setupUI() {
@@ -36,9 +40,8 @@ class BottomNavActivity : BaseActivity() {
             add(R.id.container, feedFragment, "home")
         }.commit()
 
-
-        binding.bottomNavView.setOnNavigationItemSelectedListener {
-            when (it.itemId) {
+        binding.bottomNavView.setOnItemSelectedListener { item ->
+            when (item.itemId) {
                 R.id.home -> {
                     fragmentManager.beginTransaction().hide(activeFragment)
                         .show(feedFragment).commit()
@@ -53,7 +56,6 @@ class BottomNavActivity : BaseActivity() {
                     fragmentManager.beginTransaction().hide(activeFragment)
                         .show(comingSoonFragment).commit()
                     activeFragment = comingSoonFragment
-
                     true
                 }
                 R.id.downloads -> {
@@ -64,7 +66,6 @@ class BottomNavActivity : BaseActivity() {
                     fragmentManager.beginTransaction().hide(activeFragment)
                         .show(downloadsFragment).commit()
                     activeFragment = downloadsFragment
-
                     true
                 }
                 else -> false
@@ -72,19 +73,58 @@ class BottomNavActivity : BaseActivity() {
         }
     }
 
+    private fun setupTvRemoteNavigation() {
+        binding.container.nextFocusDownId = R.id.bottom_nav_view
+        binding.bottomNavView.nextFocusUpId = R.id.container
+        binding.bottomNavView.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
 
-    override fun onAttachFragment(fragment: Fragment) {
-        if (fragment is FeedFragment) {
-//            fragmentFirstDisplay[0] = true
-//            fragment.onFirstDisplay()
+        binding.bottomNavView.post {
+            val menuView = binding.bottomNavView.getChildAt(0) as? ViewGroup ?: return@post
+            for (i in 0 until menuView.childCount) {
+                val tabView = menuView.getChildAt(i)
+                tabView.isFocusable = true
+                tabView.isFocusableInTouchMode = false
+                tabView.nextFocusUpId = R.id.container
+                tabView.foreground = ContextCompat.getDrawable(this, R.drawable.tv_focus_selector)
+            }
         }
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            val focused = currentFocus
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP &&
+                focused != null &&
+                isDescendantOf(focused, binding.bottomNavView)
+            ) {
+                if (binding.container.requestFocus(View.FOCUS_UP)) {
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
-    fun onFeedFragmentViewCreated(){
+    private fun isDescendantOf(view: View, parent: ViewGroup): Boolean {
+        var current = view.parent
+        while (current is View) {
+            if (current === parent) return true
+            current = current.parent
+        }
+        return false
+    }
+
+    override fun onAttachFragment(fragment: Fragment) {
+        if (fragment is FeedFragment) {
+            // Kept for existing fragment lifecycle compatibility
+        }
+    }
+
+    fun onFeedFragmentViewCreated() {
         if (!fragmentFirstDisplay[0]) {
             fragmentFirstDisplay[0] = true
             feedFragment.onFirstDisplay()
         }
     }
 }
+
