@@ -81,6 +81,8 @@ class PlayerActivity : AppCompatActivity() {
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(userAgent)
             .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15000)
+            .setReadTimeoutMs(15000)
 
         if (referer != null) {
             httpDataSourceFactory.setDefaultRequestProperties(mapOf("Referer" to referer))
@@ -196,7 +198,8 @@ class PlayerActivity : AppCompatActivity() {
         const val EXTRA_REFERER = "extra_referer"
 
         private const val SEEK_INCREMENT_MS = 10_000L
-        private const val DEFAULT_USER_AGENT = "Nightflix/1.1 (Android)"
+        private const val DEFAULT_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
         fun start(
             context: Context,
