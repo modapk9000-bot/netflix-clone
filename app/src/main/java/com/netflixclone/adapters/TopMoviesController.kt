@@ -17,7 +17,7 @@ class TopMoviesController(private val onItemClick: ((Movie) -> Unit)) :
             topMovie {
                 id(index)
                 movie(movie)
-                onClick(onItemClick)
+                onClick(this@TopMoviesController.onItemClick)
             }
         }
     }
