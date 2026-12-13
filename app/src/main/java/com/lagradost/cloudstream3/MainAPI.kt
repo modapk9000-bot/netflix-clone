@@ -11,6 +11,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -18,6 +19,41 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import java.util.concurrent.TimeUnit
+
+fun mainPageOf(vararg elements: Pair<String, String>): List<MainPageData> {
+    return elements.map { MainPageData(name = it.second, data = it.first) }
+}
+
+fun mainPage(
+    url: String,
+    name: String,
+    horizontalImages: Boolean = false
+): MainPageData {
+    return MainPageData(name = name, data = url, horizontalImages = horizontalImages)
+}
+
+fun getQualityFromString(string: String?): SearchQuality {
+    val clean = string?.replace(" ", "")?.lowercase().orEmpty()
+    return when {
+        clean.contains("4k") || clean.contains("2160") || clean.contains("uhd") -> SearchQuality.UHD
+        clean.contains("1080") || clean.contains("fhd") -> SearchQuality.HD
+        clean.contains("720") || clean.contains("hd") -> SearchQuality.HD
+        clean.contains("bluray") || clean.contains("bdrip") -> SearchQuality.BluRay
+        clean.contains("webdl") || clean.contains("web-dl") -> SearchQuality.WebDl
+        clean.contains("webrip") -> SearchQuality.WebRip
+        clean.contains("cam") -> SearchQuality.Cam
+        clean.contains("480") || clean.contains("sd") -> SearchQuality.SD
+        else -> SearchQuality.HD
+    }
+}
+
+inline fun <reified T> parseJson(value: String): T {
+    return AppUtils.parseJson(value)
+}
+
+inline fun <reified T> tryParseJson(value: String?): T? {
+    return AppUtils.tryParseJson(value)
+}
 
 fun base64Decode(string: String): String {
     return String(Base64.decode(string, Base64.DEFAULT), Charsets.UTF_8)
@@ -205,6 +241,14 @@ open class MainAPI {
         return elements.map { MainPageData(name = it.second, data = it.first) }
     }
 
+    fun mainPage(
+        url: String,
+        name: String,
+        horizontalImages: Boolean = false
+    ): MainPageData {
+        return MainPageData(name = name, data = url, horizontalImages = horizontalImages)
+    }
+
     fun newMovieSearchResponse(
         name: String,
         url: String,
@@ -316,6 +360,9 @@ open class MainAPI {
     ): HomePageResponse {
         return HomePageResponse(list, hasNext)
     }
+
+    open fun getVideoInterceptor(extractorLink: ExtractorLink): Interceptor? = null
+    open suspend fun extractorVerifier(extractorLink: ExtractorLink) {}
 
     open suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse? = null
     open suspend fun search(query: String): List<SearchResponse>? = emptyList()
