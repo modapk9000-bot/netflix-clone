@@ -23,6 +23,9 @@ import org.jsoup.nodes.Document
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
+const val USER_AGENT =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
 fun mainPageOf(vararg elements: Pair<String, String>): List<MainPageData> {
     return elements.map { MainPageData(name = it.second, data = it.first) }
 }
@@ -107,8 +110,7 @@ data class NiceResponse(
 }
 
 object app {
-    const val DEFAULT_USER_AGENT =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    const val DEFAULT_USER_AGENT = USER_AGENT
 
     var defaultCacheTime: Int = 0
     var defaultCacheUnit: TimeUnit = TimeUnit.MINUTES
@@ -485,3 +487,4 @@ suspend fun loadExtractor(
 ): Boolean {
     return utilsLoadExtractor(url, referer, subtitleCallback, callback)
 }
+
