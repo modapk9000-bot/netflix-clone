@@ -5,6 +5,8 @@
     android:id="@+id/container"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:descendantFocusability="afterDescendants"
+    android:focusable="false"
     android:orientation="vertical">
 
     <TextView
@@ -14,8 +16,8 @@
         android:layout_marginHorizontal="8dp"
         android:layout_marginTop="24dp"
         android:layout_marginBottom="8dp"
-        android:textColor="@color/white"
         android:alpha="0.8"
+        android:textColor="@color/white"
         android:textSize="20sp"
         android:textStyle="bold"
         tools:text="Trending Now" />
@@ -24,9 +26,12 @@
         android:id="@+id/posters_list"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:descendantFocusability="afterDescendants"
+        android:focusable="false"
+        android:nestedScrollingEnabled="false"
         android:orientation="horizontal"
         app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
         tools:itemCount="8"
-        android:nestedScrollingEnabled="false"
         tools:listitem="@layout/item_poster" />
 </LinearLayout>
+
