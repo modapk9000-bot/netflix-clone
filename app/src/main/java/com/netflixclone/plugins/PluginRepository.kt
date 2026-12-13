@@ -1,6 +1,9 @@
 package com.netflixclone.plugins
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import com.lagradost.cloudstream3.AnimeLoadResponse
 import com.lagradost.cloudstream3.AnimeSearchResponse
 import com.lagradost.cloudstream3.Episode
@@ -19,6 +22,8 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.netflixclone.data.FeedItem
 import com.netflixclone.data_models.Media
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
@@ -72,78 +77,115 @@ object PluginRepository {
         val apis = PluginManager.getInstance(ctx).getActiveApis()
         if (apis.isEmpty()) return@withContext emptyList()
 
-        val rows = mutableListOf<FeedItem>()
-        var heroCandidate: Media? = null
+        val errorList = mutableListOf<String>()
 
-        for (api in apis.take(4)) {
-            try {
-                val pagesToLoad = if (api.mainPage.isNotEmpty()) {
-                    api.mainPage.take(3)
-                } else if (api.hasMainPage) {
-                    listOf(MainPageData(name = api.name, data = api.mainUrl))
-                } else {
-                    emptyList()
-                }
+        val perApiRows = apis.take(5).map { api ->
+            async {
+                val localRows = mutableListOf<FeedItem.HorizontalList>()
+                try {
+                    val pagesToLoad = if (api.mainPage.isNotEmpty()) {
+                        api.mainPage.take(3)
+                    } else if (api.hasMainPage) {
+                        listOf(MainPageData(name = api.name, data = api.mainUrl))
+                    } else {
+                        emptyList()
+                    }
 
-                for (pageData in pagesToLoad) {
-                    val response = withTimeoutOrNull(12_000L) {
-                        api.getMainPage(
-                            1,
-                            MainPageRequest(
-                                name = pageData.name,
-                                data = pageData.data,
-                                horizontalImages = pageData.horizontalImages
-                            )
-                        )
-                    } ?: continue
-
-                    for (homeList in response.items) {
-                        val mappedMedia = homeList.list.mapNotNull { sr ->
-                            mapSearchResponseToMedia(api, sr)
-                        }
-                        if (mappedMedia.isNotEmpty()) {
-                            if (heroCandidate == null) {
-                                heroCandidate = mappedMedia.firstOrNull {
-                                    when (it) {
-                                        is Media.Movie -> !it.posterPath.isNullOrBlank()
-                                        is Media.Tv -> !it.posterPath.isNullOrBlank()
-                                        else -> false
-                                    }
-                                } ?: mappedMedia.first()
-                            }
-
-                            val sectionTitle = if (
-                                homeList.name.contains(api.name, ignoreCase = true) ||
-                                homeList.name.isBlank()
-                            ) {
-                                homeList.name.ifBlank { api.name }
-                            } else {
-                                "${api.name} - ${homeList.name}"
-                            }
-
-                            rows.add(
-                                FeedItem.HorizontalList(
-                                    title = sectionTitle,
-                                    data = mappedMedia,
-                                    isLarge = homeList.isHorizontalImages
+                    for (pageData in pagesToLoad) {
+                        val response = withTimeoutOrNull(14_000L) {
+                            api.getMainPage(
+                                1,
+                                MainPageRequest(
+                                    name = pageData.name,
+                                    data = pageData.data,
+                                    horizontalImages = pageData.horizontalImages
                                 )
                             )
+                        } ?: continue
+
+                        for (homeList in response.items) {
+                            val mappedMedia = homeList.list.mapNotNull { sr ->
+                                mapSearchResponseToMedia(api, sr)
+                            }
+                            if (mappedMedia.isNotEmpty()) {
+                                val sectionTitle = if (
+                                    homeList.name.contains(api.name, ignoreCase = true) ||
+                                    homeList.name.isBlank()
+                                ) {
+                                    homeList.name.ifBlank { api.name }
+                                } else {
+                                    "${api.name} - ${homeList.name}"
+                                }
+
+                                localRows.add(
+                                    FeedItem.HorizontalList(
+                                        title = sectionTitle,
+                                        data = mappedMedia,
+                                        isLarge = homeList.isHorizontalImages
+                                    )
+                                )
+                            }
                         }
                     }
+                } catch (t: Throwable) {
+                    synchronized(errorList) {
+                        errorList.add("${api.name}: ${t.javaClass.simpleName}: ${t.message}")
+                    }
                 }
-            } catch (_: Throwable) {
+                localRows
             }
+        }.awaitAll().flatten()
+
+        if (perApiRows.isEmpty()) {
+            val firstError = errorList.firstOrNull()
+            if (firstError != null) {
+                Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(ctx, "Plugin load error: $firstError", Toast.LENGTH_LONG).show()
+                }
+            }
+            return@withContext emptyList()
         }
 
-        if (rows.isEmpty()) return@withContext emptyList()
+        val heroCandidate = perApiRows
+            .flatMap { it.data }
+            .firstOrNull {
+                when (it) {
+                    is Media.Movie -> !it.posterPath.isNullOrBlank()
+                    is Media.Tv -> !it.posterPath.isNullOrBlank()
+                    else -> false
+                }
+            } ?: perApiRows.first().data.firstOrNull()
 
         val finalFeed = mutableListOf<FeedItem>()
         if (heroCandidate != null) {
             finalFeed.add(FeedItem.Header(heroCandidate))
         }
-        finalFeed.addAll(rows)
+        finalFeed.addAll(perApiRows)
         finalFeed
     }
+
+    suspend fun searchAllPlugins(context: Context, query: String): List<Media> =
+        withContext(Dispatchers.IO) {
+            val cleanQuery = query.trim()
+            if (cleanQuery.isBlank()) return@withContext emptyList()
+
+            val ctx = getContext(context) ?: return@withContext emptyList()
+            val apis = PluginManager.getInstance(ctx).getActiveApis()
+            if (apis.isEmpty()) return@withContext emptyList()
+
+            apis.take(6).map { api ->
+                async {
+                    try {
+                        val results = withTimeoutOrNull(12_000L) {
+                            api.search(cleanQuery)
+                        }.orEmpty()
+                        results.mapNotNull { sr -> mapSearchResponseToMedia(api, sr) }
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                }
+            }.awaitAll().flatten()
+        }
 
     suspend fun loadMediaDetails(
         context: Context,
