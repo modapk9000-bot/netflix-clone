@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import com.lagradost.cloudstream3.AcraApplication
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.plugins.Plugin
 import dalvik.system.DexClassLoader
@@ -31,12 +32,24 @@ data class InstalledPlugin(
     val apiIndex: Int = 0
 )
 
+data class RepoPluginItem(
+    val name: String,
+    val description: String,
+    val url: String,
+    val version: Int = 1,
+    val status: Int = 1
+)
+
 class PluginManager private constructor(context: Context) {
 
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("nightflix_plugins", Context.MODE_PRIVATE)
     private val gson = Gson()
     private val loadedApiCache = mutableMapOf<String, MainAPI>()
+
+    init {
+        AcraApplication.context = appContext
+    }
 
     private val pluginsDir: File
         get() = File(appContext.filesDir, "plugins").apply { if (!exists()) mkdirs() }
@@ -127,54 +140,57 @@ class PluginManager private constructor(context: Context) {
         }
     }
 
-    suspend fun installFromUrl(rawUrl: String): Result<List<InstalledPlugin>> = withContext(Dispatchers.IO) {
-        try {
-            val cleanUrl = rawUrl.trim()
-            if (cleanUrl.endsWith(".cs3", ignoreCase = true)) {
-                val installed = downloadAndRegisterCs3(cleanUrl)
-                return@withContext Result.success(installed)
+    suspend fun installSinglePluginFromUrl(cs3Url: String): Result<List<InstalledPlugin>> =
+        withContext(Dispatchers.IO) {
+            try {
+                val installed = downloadAndRegisterCs3(cs3Url.trim())
+                Result.success(installed)
+            } catch (e: Throwable) {
+                Result.failure(e)
             }
-
-            val request = Request.Builder().url(cleanUrl).build()
-            val bodyText = httpClient.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-                resp.body?.string().orEmpty()
-            }
-
-            val cs3Urls = extractCs3UrlsFromJson(bodyText)
-            if (cs3Urls.isEmpty()) {
-                throw IllegalStateException("No .cs3 plugins found at this URL")
-            }
-
-            val installedList = mutableListOf<InstalledPlugin>()
-            var lastError: Throwable? = null
-            for (pluginUrl in cs3Urls) {
-                try {
-                    installedList.addAll(downloadAndRegisterCs3(pluginUrl))
-                } catch (err: Throwable) {
-                    lastError = err
-                }
-            }
-            if (installedList.isEmpty()) {
-                val reason = lastError?.let { "${it.javaClass.simpleName}: ${it.message}" }
-                    ?: "Failed to install plugins from repository"
-                throw IllegalStateException(reason)
-            }
-            Result.success(installedList)
-        } catch (e: Throwable) {
-            Result.failure(e)
         }
-    }
 
-    private fun extractCs3UrlsFromJson(jsonText: String): List<String> {
-        val urls = mutableListOf<String>()
+    suspend fun fetchRepoPlugins(rawUrl: String): Result<List<RepoPluginItem>> =
+        withContext(Dispatchers.IO) {
+            try {
+                val cleanUrl = rawUrl.trim()
+                if (cleanUrl.endsWith(".cs3", ignoreCase = true)) {
+                    val fileName = cleanUrl.substringAfterLast('/').substringBeforeLast('.')
+                    return@withContext Result.success(
+                        listOf(
+                            RepoPluginItem(
+                                name = fileName.ifBlank { "Plugin" },
+                                description = cleanUrl,
+                                url = cleanUrl
+                            )
+                        )
+                    )
+                }
+
+                val request = Request.Builder().url(cleanUrl).build()
+                val bodyText = httpClient.newCall(request).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                    resp.body?.string().orEmpty()
+                }
+
+                val items = extractRepoItemsFromJson(bodyText)
+                if (items.isEmpty()) {
+                    throw IllegalStateException("No .cs3 plugins found at this URL")
+                }
+                Result.success(items)
+            } catch (e: Throwable) {
+                Result.failure(e)
+            }
+        }
+
+    private fun extractRepoItemsFromJson(jsonText: String): List<RepoPluginItem> {
+        val items = mutableListOf<RepoPluginItem>()
         val trimmed = jsonText.trim()
         if (trimmed.startsWith("[")) {
             val arr = JSONArray(trimmed)
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                val url = obj.optString("url")
-                if (url.endsWith(".cs3", ignoreCase = true)) urls.add(url)
+                parsePluginObject(obj)?.let { items.add(it) }
             }
         } else if (trimmed.startsWith("{")) {
             val root = JSONObject(trimmed)
@@ -183,12 +199,13 @@ class PluginManager private constructor(context: Context) {
                 for (i in 0 until pluginLists.length()) {
                     val listUrl = pluginLists.optString(i)
                     if (listUrl.endsWith(".cs3", ignoreCase = true)) {
-                        urls.add(listUrl)
+                        val name = listUrl.substringAfterLast('/').substringBeforeLast('.')
+                        items.add(RepoPluginItem(name = name, description = listUrl, url = listUrl))
                     } else if (listUrl.startsWith("http")) {
                         try {
                             val subReq = Request.Builder().url(listUrl).build()
                             val subText = httpClient.newCall(subReq).execute().use { it.body?.string().orEmpty() }
-                            urls.addAll(extractCs3UrlsFromJson(subText))
+                            items.addAll(extractRepoItemsFromJson(subText))
                         } catch (_: Throwable) {
                         }
                     }
@@ -198,12 +215,30 @@ class PluginManager private constructor(context: Context) {
             if (pluginsArr != null) {
                 for (i in 0 until pluginsArr.length()) {
                     val obj = pluginsArr.optJSONObject(i) ?: continue
-                    val url = obj.optString("url")
-                    if (url.endsWith(".cs3", ignoreCase = true)) urls.add(url)
+                    parsePluginObject(obj)?.let { items.add(it) }
                 }
             }
         }
-        return urls.distinct()
+        return items.distinctBy { it.url }
+    }
+
+    private fun parsePluginObject(obj: JSONObject): RepoPluginItem? {
+        val url = obj.optString("url")
+        if (!url.endsWith(".cs3", ignoreCase = true)) return null
+        val fallbackName = url.substringAfterLast('/').substringBeforeLast('.')
+        val name = obj.optString("name").ifBlank {
+            obj.optString("internalName").ifBlank { fallbackName }
+        }
+        val desc = obj.optString("description", "")
+        val version = obj.optInt("version", 1)
+        val status = obj.optInt("status", 1)
+        return RepoPluginItem(
+            name = name,
+            description = desc,
+            url = url,
+            version = version,
+            status = status
+        )
     }
 
     private fun downloadAndRegisterCs3(cs3Url: String): List<InstalledPlugin> {
@@ -247,7 +282,6 @@ class PluginManager private constructor(context: Context) {
         } catch (_: Throwable) {
         }
 
-        // Required on Android 14+ before DexClassLoader loads an external archive
         tempFile.setReadOnly()
 
         val classLoader = DexClassLoader(
@@ -268,6 +302,7 @@ class PluginManager private constructor(context: Context) {
 
         val apiInstances: List<MainAPI> = when (rawInstance) {
             is Plugin -> {
+                rawInstance.filename = tempFile.absolutePath
                 rawInstance.load(appContext)
                 rawInstance.registeredMainApis
             }
@@ -276,7 +311,6 @@ class PluginManager private constructor(context: Context) {
         }
 
         if (apiInstances.isEmpty()) {
-            // Extractor-only plugin (registers extractors in ExtractorRegistry)
             if (rawInstance is Plugin) {
                 val id = UUID.randomUUID().toString()
                 val title = manifestName.ifBlank { clazz.simpleName }
@@ -369,6 +403,7 @@ class PluginManager private constructor(context: Context) {
             val clazz = loader.loadClass(plugin.className)
             when (val rawInstance = clazz.getDeclaredConstructor().newInstance()) {
                 is Plugin -> {
+                    rawInstance.filename = file.absolutePath
                     rawInstance.load(appContext)
                     rawInstance.registeredMainApis.getOrNull(plugin.apiIndex)
                         ?: rawInstance.registeredMainApis.firstOrNull()
