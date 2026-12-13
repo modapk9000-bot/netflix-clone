@@ -75,8 +75,6 @@ class BottomNavActivity : BaseActivity() {
     }
 
     private fun setupTvRemoteNavigation() {
-        binding.container.nextFocusDownId = R.id.bottom_nav_view
-        binding.bottomNavView.nextFocusUpId = R.id.container
         binding.bottomNavView.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
 
         binding.bottomNavView.post {
@@ -85,7 +83,6 @@ class BottomNavActivity : BaseActivity() {
                 val tabView = menuView.getChildAt(i)
                 tabView.isFocusable = true
                 tabView.isFocusableInTouchMode = false
-                tabView.nextFocusUpId = R.id.container
                 tabView.foreground = ContextCompat.getDrawable(this, R.drawable.tv_focus_selector)
             }
         }
@@ -108,7 +105,7 @@ class BottomNavActivity : BaseActivity() {
 
     private fun isDescendantOf(view: View, parent: ViewGroup): Boolean {
         var current: ViewParent? = view.parent
-        while (current != null) {
+        while (current is View) {
             if (current === parent) return true
             current = current.parent
         }
