@@ -21,9 +21,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -70,6 +76,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     val activity = LocalContext.current as FragmentActivity
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val listState = rememberLazyListState()
+    val playFocusRequester = remember { FocusRequester() }
     var searchFocused by remember { mutableStateOf(false) }
     val searchInteraction = remember { MutableInteractionSource() }
     val safeHorizontalPadding = if (isTv) 24.dp else 0.dp
@@ -135,7 +142,11 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                             }
                         }) {
                             when (it) {
-                                is FeedItem.Header -> FeedHeader(it.data, handleItemClick)
+                                is FeedItem.Header -> FeedHeader(
+                                    data = it.data,
+                                    playFocusRequester = playFocusRequester,
+                                    onInfoClick = handleItemClick
+                                )
                                 is FeedItem.HorizontalList -> {
                                     FeedHorizontalList(
                                         it.title,
@@ -172,14 +183,28 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                                 }
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(
-                                    if (searchFocused) Color.White.copy(alpha = 0.18f)
-                                    else Color.Transparent
+                                    if (searchFocused) Color.White.copy(alpha = 0.22f)
+                                    else Color.Black.copy(alpha = 0.55f)
                                 )
                                 .border(
                                     width = if (searchFocused) 2.dp else 0.dp,
                                     color = if (searchFocused) Color.White else Color.Transparent,
                                     shape = RoundedCornerShape(8.dp)
                                 )
+                                .onPreviewKeyEvent { keyEvent ->
+                                    if (keyEvent.type == KeyEventType.KeyDown &&
+                                        keyEvent.key == Key.DirectionDown
+                                    ) {
+                                        try {
+                                            playFocusRequester.requestFocus()
+                                            true
+                                        } catch (_: Exception) {
+                                            false
+                                        }
+                                    } else {
+                                        false
+                                    }
+                                }
                                 .onFocusChanged { searchFocused = it.isFocused }
                                 .clickable(
                                     interactionSource = searchInteraction,
@@ -233,6 +258,20 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                                     color = if (tabFocused) Color.White else Color.Transparent,
                                     shape = RoundedCornerShape(8.dp)
                                 )
+                                .onPreviewKeyEvent { keyEvent ->
+                                    if (keyEvent.type == KeyEventType.KeyDown &&
+                                        keyEvent.key == Key.DirectionDown
+                                    ) {
+                                        try {
+                                            playFocusRequester.requestFocus()
+                                            true
+                                        } catch (_: Exception) {
+                                            false
+                                        }
+                                    } else {
+                                        false
+                                    }
+                                }
                                 .onFocusChanged { tabFocused = it.isFocused }
                                 .clickable(
                                     interactionSource = tabInteraction,
@@ -255,4 +294,3 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
         }
     )
 }
-
