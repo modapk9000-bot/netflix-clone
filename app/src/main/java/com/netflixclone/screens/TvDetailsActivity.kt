@@ -13,7 +13,9 @@ import com.google.android.material.tabs.TabLayout.OnTabSelectedListener
 import com.netflixclone.adapters.EpisodeItemsAdapter
 import com.netflixclone.adapters.TvShowsAdapter
 import com.netflixclone.adapters.VideosController
+import com.netflixclone.data.DemoData
 import com.netflixclone.data.TvShowDetailsViewModel
+import com.netflixclone.data_models.Episode
 import com.netflixclone.data_models.TvShow
 import com.netflixclone.data_models.Video
 import com.netflixclone.databinding.ActivityTvDetailsScreenBinding
@@ -37,7 +39,6 @@ class TvDetailsActivity : BaseActivity() {
     private val tvId: Int?
         get() = intent.extras?.getInt("id")
 
-
     var isVideoRestarted = false
     var player: YouTubePlayer? = null
     var bannerVideoLoaded = false
@@ -52,7 +53,6 @@ class TvDetailsActivity : BaseActivity() {
         fetchInitialData()
     }
 
-
     override fun onDestroy() {
         super.onDestroy()
         binding.youtubePlayerView.removeYouTubePlayerListener(youTubePlayerListener)
@@ -63,10 +63,31 @@ class TvDetailsActivity : BaseActivity() {
             .show(supportFragmentManager, tvShow.id.toString())
     }
 
+    private fun openShowPlayer() {
+        val showTitle = tvShowDetailsViewModel.details.value?.data?.name ?: "Nightflix"
+        val firstEpisode = tvShowDetailsViewModel.selectedSeasonDetails.value?.data?.episodes?.firstOrNull()
+        if (firstEpisode != null) {
+            openEpisodePlayer(firstEpisode)
+        } else {
+            val id = tvShowDetailsViewModel.details.value?.data?.id ?: tvId ?: 0
+            val streamUrl = DemoData.getStreamUrlForMedia(id, showTitle)
+            PlayerActivity.start(this, title = showTitle, streamUrl = streamUrl)
+        }
+    }
+
+    private fun openEpisodePlayer(episode: Episode) {
+        val showTitle = tvShowDetailsViewModel.details.value?.data?.name ?: "Nightflix"
+        val title = "$showTitle - ${episode.name}"
+        val streamUrl = DemoData.getStreamUrlForEpisode(episode.id, episode.episodeNumber)
+        PlayerActivity.start(this, title = title, streamUrl = streamUrl)
+    }
+
     private fun setupUI() {
         binding.toolbar.setNavigationOnClickListener { finish() }
         title = ""
         showBackIcon()
+
+        binding.header.playLl.setOnClickListener { openShowPlayer() }
 
         binding.youtubePlayerView.addYouTubePlayerListener(youTubePlayerListener)
         binding.header.overviewText.setOnClickListener {
@@ -77,7 +98,7 @@ class TvDetailsActivity : BaseActivity() {
 
         binding.seasonPicker.setOnClickListener { handleSeasonPickerSelectClick() }
 
-        episodeItemsAdapter = EpisodeItemsAdapter {}
+        episodeItemsAdapter = EpisodeItemsAdapter { episode -> openEpisodePlayer(episode) }
         binding.episodesList.adapter = episodeItemsAdapter
         binding.episodesList.isNestedScrollingEnabled = false
 
@@ -97,8 +118,10 @@ class TvDetailsActivity : BaseActivity() {
                 details.seasons.mapIndexed { _, season -> season.name } as ArrayList<String>
 
             val itemPickerFragment: ItemPickerFragment =
-                ItemPickerFragment.newInstance(seasonNames,
-                    tvShowDetailsViewModel.selectedSeasonNameIndexPair.value?.second!!)
+                ItemPickerFragment.newInstance(
+                    seasonNames,
+                    tvShowDetailsViewModel.selectedSeasonNameIndexPair.value?.second!!
+                )
             itemPickerFragment.showsDialog = true
             itemPickerFragment.show(supportFragmentManager, "pickerDialog")
             itemPickerFragment.setItemClickListener { newSelectedPosition ->
@@ -122,11 +145,9 @@ class TvDetailsActivity : BaseActivity() {
                 setLoading(false)
                 updateDetails(it.data)
 
-                // Similar TV Shows
                 similarTvItemsAdapter.submitList(it.data.similar.results)
                 similarTvItemsAdapter.notifyDataSetChanged()
 
-                // Videos
                 checkAndLoadVideo(it.data.videos.results)
                 videosController.setData(it.data.videos.results)
             }
@@ -173,7 +194,7 @@ class TvDetailsActivity : BaseActivity() {
         binding.header.runtimeText.visibility = View.GONE
         binding.header.ratingText.text = details.voteAverage.toString()
     }
-    
+
     private fun checkAndLoadVideo(videos: List<Video>) {
         val firstVideo =
             videos.firstOrNull { video -> (video.type == "Trailer") && video.site == "YouTube" }
@@ -267,3 +288,4 @@ class TvDetailsActivity : BaseActivity() {
         }
     }
 }
+
