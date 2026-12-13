@@ -15,6 +15,52 @@ import com.netflixclone.network.models.VideosResponse
 
 object DemoData {
 
+    private const val STREAM_BIG_BUCK_BUNNY =
+        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
+    private const val STREAM_SINTEL =
+        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4"
+    private const val STREAM_TEARS_OF_STEEL =
+        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4"
+    private const val STREAM_ELEPHANTS_DREAM =
+        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4"
+
+    private val fallbackStreams = listOf(
+        STREAM_BIG_BUCK_BUNNY,
+        STREAM_SINTEL,
+        STREAM_TEARS_OF_STEEL,
+        STREAM_ELEPHANTS_DREAM,
+    )
+
+    private val streamById: Map<Int, String> = mapOf(
+        900001 to STREAM_BIG_BUCK_BUNNY,
+        900002 to STREAM_SINTEL,
+        900003 to STREAM_TEARS_OF_STEEL,
+        900004 to STREAM_BIG_BUCK_BUNNY,
+        900005 to STREAM_ELEPHANTS_DREAM,
+        900006 to STREAM_TEARS_OF_STEEL,
+        910001 to STREAM_SINTEL,
+        910002 to STREAM_TEARS_OF_STEEL,
+        910003 to STREAM_BIG_BUCK_BUNNY,
+        910004 to STREAM_ELEPHANTS_DREAM,
+    )
+
+    fun getStreamUrlForMedia(id: Int, title: String? = null): String {
+        streamById[id]?.let { return it }
+        val normalized = title?.lowercase().orEmpty()
+        return when {
+            normalized.contains("sintel") -> STREAM_SINTEL
+            normalized.contains("tears") -> STREAM_TEARS_OF_STEEL
+            normalized.contains("elephant") -> STREAM_ELEPHANTS_DREAM
+            normalized.contains("bunny") -> STREAM_BIG_BUCK_BUNNY
+            else -> fallbackStreams[kotlin.math.abs(id) % fallbackStreams.size]
+        }
+    }
+
+    fun getStreamUrlForEpisode(episodeId: Int, episodeNumber: Int): String {
+        val index = kotlin.math.abs(episodeId + episodeNumber) % fallbackStreams.size
+        return fallbackStreams[index]
+    }
+
     val movies: List<Movie> = listOf(
         Movie(
             id = 900001,
