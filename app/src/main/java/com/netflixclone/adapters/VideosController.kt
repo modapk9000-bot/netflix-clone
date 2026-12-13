@@ -17,7 +17,7 @@ class VideosController(private val onItemClick: ((Video) -> Unit)) :
             video {
                 id(index)
                 video(it)
-                onClick(onItemClick)
+                onClick(this@VideosController.onItemClick)
             }
         }
     }
@@ -45,7 +45,7 @@ abstract class VideoModel : EpoxyModelWithHolder<VideoModel.VideoHolder>() {
 
     override fun bind(holder: VideoHolder) {
         holder.titleText.text = video.name
-        holder.youtubePlayerView.getYouTubePlayerWhenReady(object: YouTubePlayerCallback{
+        holder.youtubePlayerView.getYouTubePlayerWhenReady(object : YouTubePlayerCallback {
             override fun onYouTubePlayer(youTubePlayer: YouTubePlayer) {
                 youTubePlayer.cueVideo(video.key, 0f)
             }
