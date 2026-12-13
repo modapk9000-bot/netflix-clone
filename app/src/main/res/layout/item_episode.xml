@@ -1,18 +1,20 @@
+
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/content"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/content"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:layout_marginTop="4dp"
     android:clickable="true"
     android:focusable="true"
-    android:foreground="?selectableItemBackgroundBorderless"
+    android:focusableInTouchMode="false"
+    android:foreground="@drawable/tv_focus_selector"
     android:orientation="vertical"
     android:paddingHorizontal="8dp"
     android:paddingTop="12dp"
     android:paddingBottom="16dp"
-    android:layout_marginTop="4dp"
     tools:ignore="UnusedAttribute"
     tools:targetApi="m">
 
@@ -46,12 +48,12 @@
                 android:id="@+id/name_text"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:lineHeight="20sp"
+                android:maxLines="2"
                 android:textColor="@color/text_primary"
                 android:textSize="16sp"
-                android:lineHeight="20sp"
                 android:textStyle="bold"
-                android:maxLines="2"
-                android:ellipsize="end"
                 tools:text="1. Episode 1" />
 
             <LinearLayout
@@ -75,8 +77,6 @@
                     android:textSize="14sp"
                     tools:text="8.1" />
             </LinearLayout>
-
-
         </LinearLayout>
 
         <ImageView
@@ -96,5 +96,5 @@
         android:lineHeight="18sp"
         android:maxLines="3"
         android:textSize="12sp"
-        tools:text="After months of preparation and seclusion, The Professor and his band of eight recruited robbers begin to attack the National Coinage and Stamp Factory of Spain. Everything goes according to plan, until the police shows up and shots are fired. Hostage negotiator inspector Raquel Murillo makes initial contact with The Professor, and it turns out that one of the hostages, Alison Parker, is a crucial part of the thieves' plan." />
+        tools:text="After months of preparation and seclusion, The Professor and his band of eight recruited robbers begin to attack the National Coinage and Stamp Factory of Spain." />
 </LinearLayout>
