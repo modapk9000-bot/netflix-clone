@@ -1,0 +1,287 @@
+package com.lagradost.cloudstream3
+
+import com.google.gson.Gson
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import java.util.concurrent.TimeUnit
+
+data class NiceResponse(
+    val url: String,
+    val code: Int,
+    val text: String,
+    val headers: Map<String, String>
+) {
+    val document: Document by lazy { Jsoup.parse(text, url) }
+
+    inline fun <reified T> parsed(): T {
+        return Gson().fromJson(text, T::class.java)
+    }
+
+    inline fun <reified T> parsedSafe(): T? {
+        return try {
+            Gson().fromJson(text, T::class.java)
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
+
+object app {
+    const val DEFAULT_USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+    val client: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    suspend fun get(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        referer: String? = null,
+        params: Map<String, String> = emptyMap()
+    ): NiceResponse = withContext(Dispatchers.IO) {
+        val finalUrl = if (params.isNotEmpty()) {
+            val builder = url.toHttpUrlOrNull()?.newBuilder()
+            if (builder != null) {
+                params.forEach { (k, v) -> builder.addQueryParameter(k, v) }
+                builder.build().toString()
+            } else url
+        } else url
+
+        val reqBuilder = Request.Builder()
+            .url(finalUrl)
+            .header("User-Agent", headers["User-Agent"] ?: DEFAULT_USER_AGENT)
+
+        if (!referer.isNullOrBlank()) {
+            reqBuilder.header("Referer", referer)
+        }
+        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+
+        client.newCall(reqBuilder.build()).execute().use { resp ->
+            val bodyStr = resp.body?.string().orEmpty()
+            val respHeaders = resp.headers.toMultimap().mapValues { it.value.joinToString(", ") }
+            NiceResponse(
+                url = resp.request.url.toString(),
+                code = resp.code,
+                text = bodyStr,
+                headers = respHeaders
+            )
+        }
+    }
+
+    suspend fun post(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        data: Map<String, String> = emptyMap(),
+        json: Any? = null,
+        referer: String? = null
+    ): NiceResponse = withContext(Dispatchers.IO) {
+        val body = when {
+            json != null -> {
+                val jsonStr = if (json is String) json else Gson().toJson(json)
+                jsonStr.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
+            }
+            else -> {
+                FormBody.Builder().apply {
+                    data.forEach { (k, v) -> add(k, v) }
+                }.build()
+            }
+        }
+
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .post(body)
+            .header("User-Agent", headers["User-Agent"] ?: DEFAULT_USER_AGENT)
+
+        if (!referer.isNullOrBlank()) {
+            reqBuilder.header("Referer", referer)
+        }
+        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+
+        client.newCall(reqBuilder.build()).execute().use { resp ->
+            val bodyStr = resp.body?.string().orEmpty()
+            val respHeaders = resp.headers.toMultimap().mapValues { it.value.joinToString(", ") }
+            NiceResponse(
+                url = resp.request.url.toString(),
+                code = resp.code,
+                text = bodyStr,
+                headers = respHeaders
+            )
+        }
+    }
+}
+
+open class MainAPI {
+    open var name: String = "Custom"
+    open var mainUrl: String = ""
+    open var lang: String = "en"
+    open val hasMainPage: Boolean = false
+    open val hasQuickSearch: Boolean = false
+    open val supportedTypes: Set<TvType> = setOf(TvType.Movie, TvType.TvSeries)
+    open val mainPage: List<MainPageData> = emptyList()
+
+    fun fixUrl(url: String): String {
+        if (url.isBlank()) return ""
+        return when {
+            url.startsWith("http://") || url.startsWith("https://") -> url
+            url.startsWith("//") -> "https:$url"
+            mainUrl.isNotBlank() -> {
+                val base = mainUrl.trimEnd('/')
+                val path = if (url.startsWith("/")) url else "/$url"
+                "$base$path"
+            }
+            else -> url
+        }
+    }
+
+    fun fixUrlNull(url: String?): String? {
+        return if (url.isNullOrBlank()) null else fixUrl(url)
+    }
+
+    fun mainPageOf(vararg elements: Pair<String, String>): List<MainPageData> {
+        return elements.map { MainPageData(name = it.second, data = it.first) }
+    }
+
+    fun newMovieSearchResponse(
+        name: String,
+        url: String,
+        type: TvType = TvType.Movie,
+        fix: Boolean = true,
+        initializer: MovieSearchResponse.() -> Unit = {}
+    ): MovieSearchResponse {
+        return MovieSearchResponse(
+            name = name,
+            url = if (fix) fixUrl(url) else url,
+            apiName = this.name,
+            type = type
+        ).apply(initializer)
+    }
+
+    fun newTvSeriesSearchResponse(
+        name: String,
+        url: String,
+        type: TvType = TvType.TvSeries,
+        fix: Boolean = true,
+        initializer: TvSeriesSearchResponse.() -> Unit = {}
+    ): TvSeriesSearchResponse {
+        return TvSeriesSearchResponse(
+            name = name,
+            url = if (fix) fixUrl(url) else url,
+            apiName = this.name,
+            type = type
+        ).apply(initializer)
+    }
+
+    fun newAnimeSearchResponse(
+        name: String,
+        url: String,
+        type: TvType = TvType.Anime,
+        fix: Boolean = true,
+        initializer: AnimeSearchResponse.() -> Unit = {}
+    ): AnimeSearchResponse {
+        return AnimeSearchResponse(
+            name = name,
+            url = if (fix) fixUrl(url) else url,
+            apiName = this.name,
+            type = type
+        ).apply(initializer)
+    }
+
+    fun newMovieLoadResponse(
+        name: String,
+        url: String,
+        type: TvType,
+        data: Any?,
+        initializer: MovieLoadResponse.() -> Unit = {}
+    ): MovieLoadResponse {
+        return MovieLoadResponse(
+            name = name,
+            url = fixUrl(url),
+            apiName = this.name,
+            type = type,
+            dataUrl = data?.toString().orEmpty()
+        ).apply(initializer)
+    }
+
+    fun newTvSeriesLoadResponse(
+        name: String,
+        url: String,
+        type: TvType,
+        episodes: List<Episode>,
+        initializer: TvSeriesLoadResponse.() -> Unit = {}
+    ): TvSeriesLoadResponse {
+        return TvSeriesLoadResponse(
+            name = name,
+            url = fixUrl(url),
+            apiName = this.name,
+            type = type,
+            episodes = episodes
+        ).apply(initializer)
+    }
+
+    fun newEpisode(
+        data: Any?,
+        initializer: Episode.() -> Unit = {}
+    ): Episode {
+        return Episode(data = data?.toString().orEmpty()).apply(initializer)
+    }
+
+    fun newHomePageResponse(
+        list: HomePageList,
+        hasNext: Boolean = false
+    ): HomePageResponse {
+        return HomePageResponse(listOf(list), hasNext)
+    }
+
+    fun newHomePageResponse(
+        list: List<HomePageList>,
+        hasNext: Boolean = false
+    ): HomePageResponse {
+        return HomePageResponse(list, hasNext)
+    }
+
+    open suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse? = null
+    open suspend fun search(query: String): List<SearchResponse>? = emptyList()
+    open suspend fun quickSearch(query: String): List<SearchResponse>? = search(query)
+    open suspend fun load(url: String): LoadResponse? = null
+    open suspend fun loadLinks(
+        data: String,
+        isCasting: Boolean,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean = false
+}
+
+suspend fun loadExtractor(
+    url: String,
+    referer: String? = null,
+    subtitleCallback: (SubtitleFile) -> Unit,
+    callback: (ExtractorLink) -> Unit
+): Boolean {
+    if (url.endsWith(".m3u8", ignoreCase = true) || url.endsWith(".mp4", ignoreCase = true)) {
+        callback(
+            ExtractorLink(
+                source = "Direct",
+                name = "Direct Stream",
+                url = url,
+                referer = referer.orEmpty(),
+                isM3u8 = url.contains(".m3u8", ignoreCase = true)
+            )
+        )
+        return true
+    }
+    return false
+}
