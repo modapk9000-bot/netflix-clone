@@ -1,6 +1,8 @@
 package com.lagradost.cloudstream3.utils
 
-import com.google.gson.Gson
+import com.fasterxml.jackson.databind.DeserializationFeature
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import com.fasterxml.jackson.module.kotlin.readValue
 import com.lagradost.cloudstream3.SubtitleFile
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -202,20 +204,23 @@ suspend fun loadExtractor(
 }
 
 object AppUtils {
-    val gson = Gson()
+    val mapper = jacksonObjectMapper().configure(
+        DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
+        false
+    )
 
     inline fun <reified T> parseJson(value: String): T {
-        return gson.fromJson(value, T::class.java)
+        return mapper.readValue(value)
     }
 
     inline fun <reified T> tryParseJson(value: String?): T? {
         if (value.isNullOrBlank()) return null
         return try {
-            gson.fromJson(value, T::class.java)
+            mapper.readValue(value)
         } catch (_: Throwable) {
             null
         }
     }
 
-    fun toJson(obj: Any): String = gson.toJson(obj)
+    fun toJson(obj: Any): String = mapper.writeValueAsString(obj)
 }
