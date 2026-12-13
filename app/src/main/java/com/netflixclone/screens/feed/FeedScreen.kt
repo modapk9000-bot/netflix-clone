@@ -1,41 +1,42 @@
 package com.netflixclone.screens.feed
 
 import android.content.Intent
-import android.widget.Space
+import android.content.res.Configuration
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
-import androidx.compose.material.MaterialTheme
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.ripple.rememberRipple
 import androidx.compose.material3.*
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat.startActivity
 import androidx.fragment.app.FragmentActivity
-import com.netflixclone.data.FeedViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.netflixclone.R
 import com.netflixclone.data.FeedItem
+import com.netflixclone.data.FeedViewModel
 import com.netflixclone.data_models.Media
 import com.netflixclone.extensions.toMediaBsData
 import com.netflixclone.screens.MediaDetailsBottomSheet
@@ -59,9 +60,19 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     LaunchedEffect(Unit) {
         feedViewModel.fetchData()
     }
+
+    val configuration = LocalConfiguration.current
+    val isTv = remember(configuration) {
+        (configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION ||
+            configuration.screenWidthDp > configuration.screenHeightDp
+    }
+
     val activity = LocalContext.current as FragmentActivity
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val listState = rememberLazyListState()
+    var searchFocused by remember { mutableStateOf(false) }
+    val searchInteraction = remember { MutableInteractionSource() }
+    val safeHorizontalPadding = if (isTv) 24.dp else 0.dp
 
     val handleSearchClick = remember {
         fun() {
@@ -96,14 +107,21 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        content = { innerPadding ->
+        content = { _ ->
             Box(
                 Modifier
                     .fillMaxWidth()
                     .fillMaxHeight()
                     .background(colorResource(R.color.black)),
             ) {
-                LazyColumn(state = listState) {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(
+                        start = safeHorizontalPadding,
+                        end = safeHorizontalPadding,
+                        bottom = 16.dp
+                    )
+                ) {
                     if (feedList.data != null) {
                         items(feedList.data, key = {
                             when (it) {
@@ -119,10 +137,12 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                             when (it) {
                                 is FeedItem.Header -> FeedHeader(it.data, handleItemClick)
                                 is FeedItem.HorizontalList -> {
-                                    FeedHorizontalList(it.title,
+                                    FeedHorizontalList(
+                                        it.title,
                                         it.data,
                                         it.isLarge,
-                                        handleItemClick)
+                                        handleItemClick
+                                    )
                                 }
                             }
                         }
@@ -131,6 +151,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
 
                 MediumTopAppBar(
                     title = {},
+                    modifier = Modifier.padding(horizontal = safeHorizontalPadding),
                     navigationIcon = {
                         Image(
                             painter = painterResource(R.drawable.ic_netflix_short_logo),
@@ -141,10 +162,31 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                         )
                     },
                     actions = {
-                        IconButton(onClick = handleSearchClick) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .graphicsLayer {
+                                    val scale = if (searchFocused) 1.05f else 1f
+                                    scaleX = scale
+                                    scaleY = scale
+                                }
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(
+                                    width = if (searchFocused) 2.dp else 0.dp,
+                                    color = if (searchFocused) Color.White else Color.Transparent,
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .onFocusChanged { searchFocused = it.isFocused }
+                                .clickable(
+                                    interactionSource = searchInteraction,
+                                    indication = if (isTv) null else rememberRipple(bounded = true),
+                                    onClick = handleSearchClick
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(
                                 imageVector = Icons.Filled.Search,
-                                contentDescription = "",
+                                contentDescription = "Search",
                                 tint = colorResource(R.color.text_primary)
                             )
                         }
@@ -157,23 +199,45 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                     scrollBehavior = scrollBehavior
                 )
 
-                Row(Modifier
-                    .fillMaxWidth()
-                    .padding(top = 96.0.dp)
-                    .height(((1 - scrollBehavior.state.collapsedFraction) * 48).dp)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = safeHorizontalPadding,
+                            end = safeHorizontalPadding,
+                            top = if (isTv) 56.dp else 96.dp
+                        )
+                        .height(((1 - scrollBehavior.state.collapsedFraction) * 44).dp)
                 ) {
-                    TABS.forEach {
-                        Box(Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clickable(
-                                interactionSource = MutableInteractionSource(),
-                                indication = rememberRipple(bounded = false),
-                                onClick = { handleHeaderTabClick(it) }
-                            ),
+                    TABS.forEach { tab ->
+                        var tabFocused by remember { mutableStateOf(false) }
+                        val tabInteraction = remember { MutableInteractionSource() }
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
+                                .graphicsLayer {
+                                    val scale = if (tabFocused) 1.05f else 1f
+                                    scaleX = scale
+                                    scaleY = scale
+                                }
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(
+                                    width = if (tabFocused) 2.dp else 0.dp,
+                                    color = if (tabFocused) Color.White else Color.Transparent,
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .onFocusChanged { tabFocused = it.isFocused }
+                                .clickable(
+                                    interactionSource = tabInteraction,
+                                    indication = if (isTv) null else rememberRipple(bounded = true),
+                                    onClick = { handleHeaderTabClick(tab) }
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(text = it,
+                            Text(
+                                text = tab,
                                 modifier = Modifier,
                                 color = colorResource(R.color.text_primary),
                                 fontSize = 16.sp,
@@ -186,4 +250,3 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
         }
     )
 }
-
