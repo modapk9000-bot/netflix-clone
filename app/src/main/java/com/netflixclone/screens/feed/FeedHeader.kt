@@ -45,6 +45,7 @@ import com.netflixclone.helpers.getGenresText
 fun FeedHeader(
     data: Media,
     playFocusRequester: FocusRequester = remember { FocusRequester() },
+    onPlayClick: (Media) -> Unit = {},
     onInfoClick: (Media) -> Unit,
 ) {
     val configuration = LocalConfiguration.current
@@ -196,7 +197,7 @@ fun FeedHeader(
                         .clickable(
                             interactionSource = playInteraction,
                             indication = if (isTv) null else rememberRipple(bounded = false, color = Color.DarkGray),
-                            onClick = { onInfoClick(data) }
+                            onClick = { onPlayClick(data) }
                         )
                         .padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.Center,
@@ -281,6 +282,6 @@ fun FeedHeaderPreview() {
             .width(411.dp)
             .height(731.dp)
     ) {
-        FeedHeader(sampleMovie) {}
+        FeedHeader(sampleMovie, onInfoClick = {})
     }
 }
