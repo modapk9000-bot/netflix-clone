@@ -1,5 +1,7 @@
 package com.netflixclone.network.services
 
+import com.netflixclone.BuildConfig
+import com.netflixclone.constants.hasValidTmdbApiKey
 import com.netflixclone.data_models.Media
 import com.netflixclone.data_models.Movie
 import com.netflixclone.data_models.TvShow
@@ -74,4 +76,159 @@ interface TmdbService {
         @Query("with_watch_providers") withWatchProviders: Int?,
         @Query("watch_region") watchRegion: String?,
     ): PageResponse<TvShow>
+}
+
+class SafeTmdbService(
+    private val delegate: TmdbService?,
+) : TmdbService {
+
+    private val isConfigured: Boolean
+        get() = delegate != null && hasValidTmdbApiKey(BuildConfig.API_KEY)
+
+    private suspend inline fun <T> safeCall(
+        fallback: () -> T,
+        block: (TmdbService) -> T,
+    ): T {
+        val service = delegate
+        if (!isConfigured || service == null) return fallback()
+        return try {
+            block(service)
+        } catch (_: Exception) {
+            fallback()
+        }
+    }
+
+    private fun <T> emptyPage(page: Int = 1): PageResponse<T> = PageResponse(
+        page = page,
+        results = emptyList(),
+        totalPages = 1,
+        totalResults = 0,
+    )
+
+    override suspend fun fetchTrending(timeWindow: String, page: Int): PageResponse<Media> =
+        safeCall(fallback = { emptyPage(page) }) { it.fetchTrending(timeWindow, page) }
+
+    override suspend fun fetchUpcomingMovies(page: Int): PageResponse<Movie> =
+        safeCall(fallback = { emptyPage(page) }) { it.fetchUpcomingMovies(page) }
+
+    override suspend fun fetchPopularMovies(page: Int): PageResponse<Movie> =
+        safeCall(fallback = { emptyPage(page) }) { it.fetchPopularMovies(page) }
+
+    override suspend fun fetchMovieDetails(movieId: Int): MovieDetailsResponse =
+        safeCall(
+            fallback = {
+                MovieDetailsResponse(
+                    id = movieId,
+                    title = "Nightflix",
+                    posterPath = null,
+                    backdropPath = null,
+                    overview = "Add a TMDB API key to load live movie details.",
+                    releaseDate = null,
+                    voteAverage = 0.0,
+                    runtime = null,
+                    similar = emptyPage(),
+                    videos = VideosResponse(emptyList()),
+                )
+            }
+        ) { it.fetchMovieDetails(movieId) }
+
+    override suspend fun fetchSimilarMovies(movieId: Int): PageResponse<Movie> =
+        safeCall(fallback = { emptyPage() }) { it.fetchSimilarMovies(movieId) }
+
+    override suspend fun fetchMovieVideos(movieId: Int): VideosResponse =
+        safeCall(fallback = { VideosResponse(emptyList()) }) { it.fetchMovieVideos(movieId) }
+
+    override suspend fun fetchPopularTvShows(page: Int): PageResponse<TvShow> =
+        safeCall(fallback = { emptyPage(page) }) { it.fetchPopularTvShows(page) }
+
+    override suspend fun fetchTopRatedTvs(): PageResponse<TvShow> =
+        safeCall(fallback = { emptyPage() }) { it.fetchTopRatedTvs() }
+
+    override suspend fun fetchTvDetails(tvId: Int): TvDetailsResponse =
+        safeCall(
+            fallback = {
+                TvDetailsResponse(
+                    id = tvId,
+                    name = "Nightflix",
+                    posterPath = null,
+                    backdropPath = null,
+                    overview = "Add a TMDB API key to load live TV show details.",
+                    firstAirDate = null,
+                    voteAverage = 0.0,
+                    seasons = emptyList(),
+                    similar = emptyPage(),
+                    videos = VideosResponse(emptyList()),
+                )
+            }
+        ) { it.fetchTvDetails(tvId) }
+
+    override suspend fun fetchSimilarTvs(tvId: Int): PageResponse<TvShow> =
+        safeCall(fallback = { emptyPage() }) { it.fetchSimilarTvs(tvId) }
+
+    override suspend fun fetchTvVideos(tvId: Int): VideosResponse =
+        safeCall(fallback = { VideosResponse(emptyList()) }) { it.fetchTvVideos(tvId) }
+
+    override suspend fun fetchTvSeasonDetails(
+        tvId: Int,
+        seasonNumber: Int,
+    ): TvSeasonDetailsResponse =
+        safeCall(
+            fallback = {
+                TvSeasonDetailsResponse(
+                    id = tvId,
+                    seasonNumber = seasonNumber,
+                    name = "Season $seasonNumber",
+                    posterPath = null,
+                    overview = "",
+                    airDate = null,
+                    episodes = emptyList(),
+                )
+            }
+        ) { it.fetchTvSeasonDetails(tvId, seasonNumber) }
+
+    override suspend fun fetchSearchResults(query: String, page: Int): MediaResponse =
+        safeCall(
+            fallback = {
+                MediaResponse(
+                    page = page,
+                    results = emptyList(),
+                    totalPages = 1,
+                    totalResults = 0,
+                )
+            }
+        ) { it.fetchSearchResults(query, page) }
+
+    override suspend fun discoverMovies(
+        withGenres: String?,
+        sortBy: String?,
+        voteCountGreater: Int?,
+        withWatchProviders: Int?,
+        watchRegion: String?,
+    ): PageResponse<Movie> =
+        safeCall(fallback = { emptyPage() }) {
+            it.discoverMovies(
+                withGenres,
+                sortBy,
+                voteCountGreater,
+                withWatchProviders,
+                watchRegion,
+            )
+        }
+
+    override suspend fun discoverTvShows(
+        withGenres: String?,
+        sortBy: String?,
+        voteCountGreater: Int?,
+        withWatchProviders: Int?,
+        watchRegion: String?,
+    ): PageResponse<TvShow> =
+        safeCall(fallback = { emptyPage() }) {
+            it.discoverTvShows(
+                withGenres,
+                sortBy,
+                voteCountGreater,
+                withWatchProviders,
+                watchRegion,
+            )
+        }
 }
