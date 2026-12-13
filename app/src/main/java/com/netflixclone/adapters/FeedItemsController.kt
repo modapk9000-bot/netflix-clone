@@ -26,13 +26,13 @@ class FeedItemsController(private val onMediaClick: (Media) -> Unit) :
                 FeedHeaderModel_()
                     .id("header")
                     .data(item.data)
-                    .onInfoClick{onMediaClick(item.data)}
+                    .onInfoClick { this@FeedItemsController.onMediaClick(item.data) }
             }
             is FeedItem.HorizontalList -> {
                 FeedItemHorizontalList_()
                     .id(currentPosition)
                     .data(item)
-                    .onItemClick(onMediaClick)
+                    .onItemClick(this@FeedItemsController.onMediaClick)
             }
             else -> {
                 EmptyModel_()
@@ -72,7 +72,6 @@ abstract class FeedHeaderModel : EpoxyModelWithHolder<FeedHeaderModel.FeedHeader
             holder.genreText.text = getGenresText((data as Media.Movie).genreIds)
         }
         Glide.with(holder.backgroundImage).load(posterUrl).into(holder.backgroundImage)
-
 
         val animZoomOut =
             AnimationUtils.loadAnimation(holder.backgroundImage.context, R.anim.zoom_out)
@@ -123,7 +122,7 @@ class MediaItemsController(val onMediaClick: (Media) -> Unit) :
             media {
                 id(index)
                 data(item)
-                onClick { onMediaClick(item) }
+                onClick { this@MediaItemsController.onMediaClick(item) }
             }
         }
     }
