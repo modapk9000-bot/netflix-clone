@@ -34,12 +34,15 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.netflixclone.R
 import com.netflixclone.data.DemoData
@@ -47,6 +50,7 @@ import com.netflixclone.data.FeedItem
 import com.netflixclone.data.FeedViewModel
 import com.netflixclone.data_models.Media
 import com.netflixclone.extensions.toMediaBsData
+import com.netflixclone.plugins.PluginRepository
 import com.netflixclone.plugins.PluginsActivity
 import com.netflixclone.screens.MediaDetailsBottomSheet
 import com.netflixclone.screens.PlayerActivity
@@ -67,10 +71,6 @@ val TABS = listOf(Tab.TV_SHOWS, Tab.MOVIES, Tab.CATEGORIES)
 fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     val feedList = feedViewModel.feedList.value
 
-    LaunchedEffect(Unit) {
-        feedViewModel.fetchData()
-    }
-
     val configuration = LocalConfiguration.current
     val isTv = remember(configuration) {
         (configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION ||
@@ -78,6 +78,26 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     }
 
     val activity = LocalContext.current as FragmentActivity
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(Unit) {
+        PluginRepository.init(activity)
+        feedViewModel.fetchData()
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                PluginRepository.init(activity)
+                feedViewModel.fetchData()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val listState = rememberLazyListState()
     val playFocusRequester = remember { FocusRequester() }
@@ -119,8 +139,20 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                 is Media.Tv -> media.id to media.name
                 else -> 0 to "Nightflix"
             }
-            val streamUrl = DemoData.getStreamUrlForMedia(id, title)
-            PlayerActivity.start(activity, title = title, streamUrl = streamUrl)
+            if (PluginRepository.isPluginMedia(id)) {
+                val bsData = when (media) {
+                    is Media.Movie -> media.toMediaBsData()
+                    is Media.Tv -> media.toMediaBsData()
+                    else -> null
+                }
+                if (bsData != null) {
+                    MediaDetailsBottomSheet.newInstance(bsData, autoPlay = true)
+                        .show(activity.supportFragmentManager, id.toString())
+                }
+            } else {
+                val streamUrl = DemoData.getStreamUrlForMedia(id, title)
+                PlayerActivity.start(activity, title = title, streamUrl = streamUrl)
+            }
         }
     }
 
