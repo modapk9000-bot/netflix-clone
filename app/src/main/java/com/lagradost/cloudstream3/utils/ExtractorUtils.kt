@@ -1,3 +1,5 @@
+@file:JvmName("ExtractorApiKt")
+
 package com.lagradost.cloudstream3.utils
 
 import com.fasterxml.jackson.databind.DeserializationFeature
@@ -27,9 +29,9 @@ class Event<T> {
     }
 }
 
-fun getAndUnpack(string: String): String {
-    return JsUnpacker(string).unpack() ?: string
-}
+fun getAndUnpack(string: String): String = JsUnpacker(string).unpack() ?: string
+
+fun httpsify(url: String): String = if (url.startsWith("//")) "https:$url" else url
 
 enum class Qualities(val value: Int) {
     Unknown(0), P144(144), P240(240), P360(360), P480(480),
