@@ -19,10 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -34,10 +31,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,30 +82,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     var showCats by remember { mutableStateOf(false) }
     var cwList by remember { mutableStateOf(WatchHistoryStore.getContinueWatching(act)) }
     var myList by remember { mutableStateOf(WatchHistoryStore.getMyList(act)) }
-
-    fun refreshLib() { cwList = WatchHistoryStore.getContinueWatching(act); myList = WatchHistoryStore.getMyList(act) }
-    fun sync() {
-        PluginRepository.init(act); refreshLib()
-        providers = pm.getInstalledPlugins().filter { it.enabled }.map { it.name }
-        selectedProv = pm.getSelectedProviderName(); feedViewModel.fetchData(selectedProv)
-    }
-    fun openMedia(m: Media) {
-        val (id, t, p) = when (m) {
-            is Media.Movie -> Triple(m.id, m.title, m.posterPath)
-            is Media.Tv -> Triple(m.id, m.name, m.posterPath)
-            else -> Triple(0, "", null)
-        }
-        if (id != 0 && PluginRepository.isPluginMedia(id)) PluginDetailsActivity.start(act, id, t, p) else handleFeedItemClick(act, m)
-    }
-    fun openSaved(e: SavedMediaEntry) {
-        PluginRepository.ensureCachedItem(e.mediaId, e.title, e.url, e.apiName, e.posterUrl, e.isSeries)
-        PluginDetailsActivity.start(act, e.mediaId, e.title, e.posterUrl)
-    }
-
-    DisposableEffect(lifecycle) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) sync() }
-        lifecycle.lifecycle.addObserver(obs); onDispose { lifecycle.lifecycle.removeObserver(obs) }
-    }
+    var loadedSig by remember { mutableStateOf<String?>(null) }
 
     val raw = feedList.data.orEmpty()
     val hasPlugin = remember(raw) {
@@ -121,8 +92,33 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
             id != 0 && PluginRepository.isPluginMedia(id)
         }
     }
-    val waiting = providers.isNotEmpty() && isLoading && !hasPlugin
 
+    fun refreshLib() { cwList = WatchHistoryStore.getContinueWatching(act); myList = WatchHistoryStore.getMyList(act) }
+    fun syncOnResume() {
+        PluginRepository.init(act); refreshLib()
+        val newProvs = pm.getInstalledPlugins().filter { it.enabled }.map { it.name }
+        val newProv = pm.getSelectedProviderName()
+        providers = newProvs; selectedProv = newProv
+        val sig = "${newProv.orEmpty()}|${newProvs.joinToString(",")}"
+        if (loadedSig != sig || (newProvs.isNotEmpty() && !hasPlugin && !isLoading)) {
+            loadedSig = sig; feedViewModel.fetchData(newProv)
+        }
+    }
+    fun openMedia(m: Media) {
+        val (id, t, p) = when (m) { is Media.Movie -> Triple(m.id, m.title, m.posterPath); is Media.Tv -> Triple(m.id, m.name, m.posterPath); else -> Triple(0, "", null) }
+        if (id != 0 && PluginRepository.isPluginMedia(id)) PluginDetailsActivity.start(act, id, t, p) else handleFeedItemClick(act, m)
+    }
+    fun openSaved(e: SavedMediaEntry) {
+        PluginRepository.ensureCachedItem(e.mediaId, e.title, e.url, e.apiName, e.posterUrl, e.isSeries)
+        PluginDetailsActivity.start(act, e.mediaId, e.title, e.posterUrl)
+    }
+
+    DisposableEffect(lifecycle) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) syncOnResume() }
+        lifecycle.lifecycle.addObserver(obs); onDispose { lifecycle.lifecycle.removeObserver(obs) }
+    }
+
+    val waiting = providers.isNotEmpty() && isLoading && !hasPlugin
     val items = remember(raw, filter, waiting) {
         if (waiting) emptyList()
         else if (filter == null) raw
@@ -191,15 +187,16 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
             AnimatedVisibility(visible = !scrolled || isTv, enter = fadeIn(), exit = fadeOut()) {
                 Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (filter != null) Box(Modifier.size(32.dp).clip(CircleShape).background(Color(0x9916161C)).border(1.dp, Color.White.copy(0.5f), CircleShape).clickable { filter = null }, Alignment.Center) { Icon(Icons.Filled.Close, "Clear", tint = Color.White, modifier = Modifier.size(16.dp)) }
-                    if (filter == null || filter == Tab.TV_SHOWS) FilterPill(Tab.TV_SHOWS, filter == Tab.TV_SHOWS, isTv, false, ::toPlay) { filter = if (filter == Tab.TV_SHOWS) null else Tab.TV_SHOWS; scope.launch { listState.scrollToItem(0) } }
-                    if (filter == null || filter == Tab.MOVIES) FilterPill(Tab.MOVIES, filter == Tab.MOVIES, isTv, false, ::toPlay) { filter = if (filter == Tab.MOVIES) null else Tab.MOVIES; scope.launch { listState.scrollToItem(0) } }
-                    FilterPill(Tab.CATEGORIES, showCats, isTv, true, ::toPlay) { showCats = true }
+                    if (filter == null || filter == Tab.TV_SHOWS) FilterPill(Tab.TV_SHOWS, filter == Tab.TV_SHOWS, false, ::toPlay) { filter = if (filter == Tab.TV_SHOWS) null else Tab.TV_SHOWS; scope.launch { listState.scrollToItem(0) } }
+                    if (filter == null || filter == Tab.MOVIES) FilterPill(Tab.MOVIES, filter == Tab.MOVIES, false, ::toPlay) { filter = if (filter == Tab.MOVIES) null else Tab.MOVIES; scope.launch { listState.scrollToItem(0) } }
+                    FilterPill(Tab.CATEGORIES, showCats, true, ::toPlay) { showCats = true }
                 }
             }
         }
 
         PluginFeedOverlay(act, isTv, isLoading, errorMsg, providers, selectedProv) { chosen ->
-            filter = null; PluginRepository.clearCrashState(act); pm.setSelectedProviderName(chosen); selectedProv = chosen; feedViewModel.fetchData(chosen)
+            filter = null; PluginRepository.clearCrashState(act); pm.setSelectedProviderName(chosen)
+            selectedProv = chosen; loadedSig = "$chosen|${providers.joinToString(",")}"; feedViewModel.fetchData(chosen)
         }
 
         if (showCats) {
@@ -217,11 +214,10 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
 }
 
 @Composable
-private fun FilterPill(label: String, sel: Boolean, isTv: Boolean, chevron: Boolean, onDown: (KeyEvent) -> Boolean, onClick: () -> Unit) {
+private fun FilterPill(label: String, sel: Boolean, chevron: Boolean, onDown: (KeyEvent) -> Boolean, onClick: () -> Unit) {
     var f by remember { mutableStateOf(false) }
     Row(Modifier.height(32.dp).graphicsLayer { val s = if (f) 1.06f else 1f; scaleX = s; scaleY = s }.clip(RoundedCornerShape(16.dp)).background(if (sel) Color.White else Color(0x8814141A)).border(if (f) 2.dp else 1.dp, if (f || sel) Color.White else Color.White.copy(0.45f), RoundedCornerShape(16.dp)).onPreviewKeyEvent(onDown).onFocusChanged { f = it.isFocused }.clickable(onClick = onClick).padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(label, color = if (sel) Color.Black else Color.White, fontSize = 13.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
         if (chevron) Icon(Icons.Filled.KeyboardArrowDown, null, tint = if (sel) Color.Black else Color.White, modifier = Modifier.size(16.dp))
     }
 }
-
