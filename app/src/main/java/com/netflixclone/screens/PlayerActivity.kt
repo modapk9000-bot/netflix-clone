@@ -2,6 +2,7 @@ package com.netflixclone.screens
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
@@ -11,7 +12,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -21,6 +24,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.netflixclone.databinding.ActivityPlayerBinding
+import com.netflixclone.plugins.PluginRepository
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : AppCompatActivity() {
@@ -29,6 +33,7 @@ class PlayerActivity : AppCompatActivity() {
     private var exoPlayer: ExoPlayer? = null
     private var playbackPosition: Long = 0L
     private var playWhenReadyState: Boolean = true
+    private var triedHlsFallback: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,6 +46,7 @@ class PlayerActivity : AppCompatActivity() {
         binding.playerTitleText.text = title
         binding.backButton.setOnClickListener { finish() }
 
+        binding.playerView.setShowSubtitleButton(true)
         binding.playerView.setControllerVisibilityListener(
             PlayerView.ControllerVisibilityListener { visibility ->
                 binding.playerTitleBar.visibility = visibility
@@ -60,6 +66,10 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         releasePlayer()
+        if (isFinishing) {
+            PluginRepository.lastStreamHeaders = emptyMap()
+            PluginRepository.lastSubtitles = emptyList()
+        }
         super.onDestroy()
     }
 
@@ -73,35 +83,46 @@ class PlayerActivity : AppCompatActivity() {
             return
         }
 
-        val userAgent = intent.getStringExtra(EXTRA_USER_AGENT)
-            ?.takeIf { it.isNotBlank() }
+        val mergedHeaders = mutableMapOf<String, String>()
+        PluginRepository.lastStreamHeaders.forEach { (k, v) ->
+            if (k.isNotBlank() && v.isNotBlank() && !k.equals("Host", ignoreCase = true)) {
+                mergedHeaders[k] = v
+            }
+        }
+
+        val headerUaKey = mergedHeaders.keys.firstOrNull { it.equals("User-Agent", ignoreCase = true) }
+        val pluginUa = headerUaKey?.let { mergedHeaders.remove(it) }
+        val userAgent = intent.getStringExtra(EXTRA_USER_AGENT)?.takeIf { it.isNotBlank() }
+            ?: pluginUa?.takeIf { it.isNotBlank() }
             ?: DEFAULT_USER_AGENT
-        val referer = intent.getStringExtra(EXTRA_REFERER)?.takeIf { it.isNotBlank() }
+
+        val intentReferer = intent.getStringExtra(EXTRA_REFERER)?.takeIf { it.isNotBlank() }
+        if (intentReferer != null) {
+            mergedHeaders["Referer"] = intentReferer
+        }
 
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(userAgent)
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000)
-            .setReadTimeoutMs(15000)
+            .setReadTimeoutMs(20000)
 
-        if (referer != null) {
-            httpDataSourceFactory.setDefaultRequestProperties(mapOf("Referer" to referer))
+        if (mergedHeaders.isNotEmpty()) {
+            httpDataSourceFactory.setDefaultRequestProperties(mergedHeaders)
         }
 
         // Memory-safe buffer configuration for 1GB RAM Fire TV Stick HD (1st Gen)
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                15000,
-                30000,
-                2500,
-                5000
-            )
+            .setBufferDurationsMs(15000, 30000, 2500, 5000)
             .build()
 
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
             .setLoadControl(loadControl)
             .build()
+
+        val forceHls = streamUrl.contains(".m3u8", ignoreCase = true) ||
+            streamUrl.contains("m3u8", ignoreCase = true)
 
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -112,22 +133,72 @@ class PlayerActivity : AppCompatActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val isContainerError =
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+
+                if (!forceHls && !triedHlsFallback && isContainerError) {
+                    triedHlsFallback = true
+                    player.setMediaItem(buildMediaItem(streamUrl, forceHls = true))
+                    player.prepare()
+                    player.play()
+                    return
+                }
+
                 binding.loadingSpinner.visibility = View.GONE
+                val detail = error.cause?.message?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
                 Toast.makeText(
                     this@PlayerActivity,
-                    "Playback error: ${error.errorCodeName}",
-                    Toast.LENGTH_SHORT
+                    "Playback error: ${error.errorCodeName}$detail",
+                    Toast.LENGTH_LONG
                 ).show()
             }
         })
 
-        player.setMediaItem(MediaItem.fromUri(streamUrl))
+        player.setMediaItem(buildMediaItem(streamUrl, forceHls = forceHls))
         player.playWhenReady = playWhenReadyState
         player.seekTo(playbackPosition)
         player.prepare()
 
         binding.playerView.player = player
         exoPlayer = player
+    }
+
+    private fun buildMediaItem(streamUrl: String, forceHls: Boolean): MediaItem {
+        val builder = MediaItem.Builder().setUri(streamUrl)
+        if (forceHls) {
+            builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        }
+
+        var defaultMarked = false
+        val subtitleConfigs = PluginRepository.lastSubtitles
+            .filter { it.url.startsWith("http", ignoreCase = true) }
+            .map { sub ->
+                val isDefault = !defaultMarked && sub.lang.contains("en", ignoreCase = true)
+                if (isDefault) defaultMarked = true
+                MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+                    .setMimeType(guessSubtitleMimeType(sub.url))
+                    .setLanguage(sub.lang)
+                    .setLabel(sub.lang)
+                    .setSelectionFlags(if (isDefault) C.SELECTION_FLAG_DEFAULT else 0)
+                    .build()
+            }
+
+        if (subtitleConfigs.isNotEmpty()) {
+            builder.setSubtitleConfigurations(subtitleConfigs)
+        }
+        return builder.build()
+    }
+
+    private fun guessSubtitleMimeType(url: String): String {
+        val clean = url.substringBefore('?').lowercase()
+        return when {
+            clean.endsWith(".vtt") -> MimeTypes.TEXT_VTT
+            clean.endsWith(".srt") -> MimeTypes.APPLICATION_SUBRIP
+            clean.endsWith(".ass") || clean.endsWith(".ssa") -> MimeTypes.TEXT_SSA
+            clean.endsWith(".ttml") || clean.endsWith(".xml") -> MimeTypes.APPLICATION_TTML
+            else -> MimeTypes.TEXT_VTT
+        }
     }
 
     private fun releasePlayer() {
@@ -148,11 +219,7 @@ class PlayerActivity : AppCompatActivity() {
                 KeyEvent.KEYCODE_ENTER,
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                     if (player != null) {
-                        if (player.isPlaying) {
-                            player.pause()
-                        } else {
-                            player.play()
-                        }
+                        if (player.isPlaying) player.pause() else player.play()
                         binding.playerView.showController()
                         return true
                     }
