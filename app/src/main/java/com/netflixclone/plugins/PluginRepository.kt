@@ -37,7 +37,7 @@ object PluginRepository {
     private val mediaCache = ConcurrentHashMap<Int, PluginMediaItem>()
     private val detailsCache = ConcurrentHashMap<Int, ResolvedPluginContent>()
     private val homeCache = ConcurrentHashMap<String, Pair<Long, List<FeedItem>>>()
-    private val inFlight = HashMap<Int, Pair<Boolean, Deferred<Result<ResolvedPluginContent>>>>()
+    private val inFlight = HashMap<Int, Deferred<Result<ResolvedPluginContent>>>()
 
     fun init(context: Context) {
         val ctx = context.applicationContext; if (appCtx == null) appCtx = ctx
@@ -140,12 +140,11 @@ object PluginRepository {
         detailsCache[mediaId]?.let { return Result.success(it) }
         val app = context.applicationContext
         val job = synchronized(inFlight) {
-            if (priority) inFlight.entries.filter { it.key != mediaId && !it.value.first }.forEach { it.value.second.cancel() }
             val cur = inFlight[mediaId]
-            if (cur != null && cur.second.isActive) { if (priority && !cur.first) inFlight[mediaId] = true to cur.second; cur.second }
+            if (cur != null && cur.isActive) cur
             else scope.async { fetchRetry(app, mediaId, priority) }.also { d ->
-                inFlight[mediaId] = priority to d
-                d.invokeOnCompletion { synchronized(inFlight) { if (inFlight[mediaId]?.second === d) inFlight.remove(mediaId) } }
+                inFlight[mediaId] = d
+                d.invokeOnCompletion { synchronized(inFlight) { if (inFlight[mediaId] === d) inFlight.remove(mediaId) } }
             }
         }
         return job.await()
@@ -154,7 +153,7 @@ object PluginRepository {
     private suspend fun fetchRetry(ctx: Context, id: Int, prio: Boolean): Result<ResolvedPluginContent> {
         val item = mediaCache[id] ?: return Result.failure(IllegalStateException("Item not found"))
         val api = findApi(ctx, item.apiName) ?: return Result.failure(IllegalStateException("${item.apiName} disabled"))
-        val timeouts = if (prio) longArrayOf(8_000L, 14_000L) else longArrayOf(10_000L)
+        val timeouts = if (prio) longArrayOf(20_000L, 18_000L) else longArrayOf(18_000L)
         var err = "Timed out loading ${item.apiName}"
         for (i in timeouts.indices) {
             try {
@@ -167,7 +166,7 @@ object PluginRepository {
                 err = if (to) "Timed out loading ${item.apiName}" else "${item.apiName} returned empty"
             } catch (ce: CancellationException) { throw ce }
             catch (t: Throwable) { err = "${(t.cause ?: t).javaClass.simpleName}: ${(t.cause ?: t).message}" }
-            if (i < timeouts.lastIndex) delay(250L)
+            if (i < timeouts.lastIndex) delay(300L)
         }
         return Result.failure(IllegalStateException(err))
     }
@@ -210,4 +209,3 @@ object PluginRepository {
         return toMedia(PluginMediaItem(id, t, item.url, api.name, p, type, yr).also { mediaCache[id] = it })
     }
 }
-
