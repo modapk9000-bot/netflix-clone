@@ -1,19 +1,8 @@
 package com.netflixclone.plugins
 
+import android.app.Activity
 import android.content.Context
-import com.lagradost.cloudstream3.AnimeLoadResponse
-import com.lagradost.cloudstream3.AnimeSearchResponse
-import com.lagradost.cloudstream3.Episode
-import com.lagradost.cloudstream3.LoadResponse
-import com.lagradost.cloudstream3.MainAPI
-import com.lagradost.cloudstream3.MainPageData
-import com.lagradost.cloudstream3.MainPageRequest
-import com.lagradost.cloudstream3.MovieLoadResponse
-import com.lagradost.cloudstream3.MovieSearchResponse
-import com.lagradost.cloudstream3.SearchResponse
-import com.lagradost.cloudstream3.TvSeriesLoadResponse
-import com.lagradost.cloudstream3.TvSeriesSearchResponse
-import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.netflixclone.data.FeedItem
@@ -21,6 +10,7 @@ import com.netflixclone.data_models.Media
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
@@ -58,7 +48,7 @@ object PluginRepository {
     var lastPluginError: String? = null
 
     @Volatile
-    private var activeLoadingProvider: String? = null
+    private var lastRequestedProvider: String? = null
 
     private val crashHandlerInstalled = AtomicBoolean(false)
     private val mediaCache = ConcurrentHashMap<Int, PluginMediaItem>()
@@ -66,9 +56,9 @@ object PluginRepository {
 
     fun init(context: Context) {
         val ctx = context.applicationContext
-        if (appContext == null) {
-            appContext = ctx
-        }
+        if (appContext == null) appContext = ctx
+        if (context is Activity) CommonActivity.init(context)
+
         if (crashHandlerInstalled.compareAndSet(false, true)) {
             val previous = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
@@ -79,7 +69,7 @@ object PluginRepository {
                         root.stackTrace.take(6).joinToString("\n") { "at $it" }
                     prefs.edit()
                         .putString(KEY_LAST_CRASH, summary)
-                        .putString(KEY_BLOCKED_PROVIDER, activeLoadingProvider)
+                        .putString(KEY_BLOCKED_PROVIDER, lastRequestedProvider ?: "__ANY__")
                         .commit()
                 } catch (_: Throwable) {
                 }
@@ -103,9 +93,7 @@ object PluginRepository {
     fun getCachedItem(mediaId: Int): PluginMediaItem? = mediaCache[mediaId]
 
     private fun getContext(fallback: Context? = null): Context? {
-        if (fallback != null && appContext == null) {
-            appContext = fallback.applicationContext
-        }
+        if (fallback != null && appContext == null) appContext = fallback.applicationContext
         return appContext
     }
 
@@ -114,11 +102,23 @@ object PluginRepository {
         selectedProviderName: String? = null
     ): List<FeedItem> = withContext(Dispatchers.IO) {
         val ctx = getContext(context) ?: return@withContext emptyList()
+        val manager = PluginManager.getInstance(ctx)
+        val targetProvider = selectedProviderName ?: manager.getSelectedProviderName()
+
         val crashPrefs = ctx.getSharedPreferences(CRASH_PREFS, Context.MODE_PRIVATE)
         val savedCrash = crashPrefs.getString(KEY_LAST_CRASH, null)
         val blockedProvider = crashPrefs.getString(KEY_BLOCKED_PROVIDER, null)
 
-        val manager = PluginManager.getInstance(ctx)
+        if (!savedCrash.isNullOrBlank() &&
+            (blockedProvider == "__ANY__" ||
+                (!blockedProvider.isNullOrBlank() && blockedProvider.equals(targetProvider, ignoreCase = true)))
+        ) {
+            lastPluginError = "Crash caught in ${targetProvider ?: "plugin"}:\n$savedCrash"
+            return@withContext emptyList()
+        }
+
+        lastRequestedProvider = targetProvider
+
         val allApis = try {
             manager.getActiveApis()
         } catch (t: Throwable) {
@@ -127,16 +127,7 @@ object PluginRepository {
         }
 
         if (allApis.isEmpty()) {
-            lastPluginError = savedCrash
-            return@withContext emptyList()
-        }
-
-        val targetProvider = selectedProviderName ?: manager.getSelectedProviderName()
-        if (!savedCrash.isNullOrBlank() &&
-            !blockedProvider.isNullOrBlank() &&
-            blockedProvider.equals(targetProvider, ignoreCase = true)
-        ) {
-            lastPluginError = "Previous crash in $blockedProvider:\n$savedCrash"
+            lastPluginError = null
             return@withContext emptyList()
         }
 
@@ -148,9 +139,8 @@ object PluginRepository {
         }
 
         val errorList = mutableListOf<String>()
-        activeLoadingProvider = apisToLoad.firstOrNull()?.name
 
-        val perApiRows = try {
+        val perApiRows = supervisorScope {
             apisToLoad.map { api ->
                 async {
                     val localRows = mutableListOf<FeedItem.HorizontalList>()
@@ -185,12 +175,10 @@ object PluginRepository {
                                             is Media.Person -> media.id
                                         }
                                     }
-
                                 if (mappedMedia.isNotEmpty()) {
-                                    val sectionTitle = homeList.name.ifBlank { pageData.name.ifBlank { api.name } }
                                     localRows.add(
                                         FeedItem.HorizontalList(
-                                            title = sectionTitle,
+                                            title = homeList.name.ifBlank { pageData.name.ifBlank { api.name } },
                                             data = mappedMedia,
                                             isLarge = homeList.isHorizontalImages
                                         )
@@ -207,12 +195,10 @@ object PluginRepository {
                     localRows
                 }
             }.awaitAll().flatten()
-        } finally {
-            activeLoadingProvider = null
         }
 
         if (perApiRows.isEmpty()) {
-            lastPluginError = errorList.firstOrNull() ?: savedCrash
+            lastPluginError = errorList.firstOrNull()
             return@withContext emptyList()
         }
 
@@ -230,9 +216,7 @@ object PluginRepository {
             } ?: perApiRows.first().data.firstOrNull()
 
         val finalFeed = mutableListOf<FeedItem>()
-        if (heroCandidate != null) {
-            finalFeed.add(FeedItem.Header(heroCandidate))
-        }
+        if (heroCandidate != null) finalFeed.add(FeedItem.Header(heroCandidate))
         finalFeed.addAll(perApiRows)
         finalFeed
     }
@@ -241,160 +225,108 @@ object PluginRepository {
         withContext(Dispatchers.IO) {
             val cleanQuery = query.trim()
             if (cleanQuery.isBlank()) return@withContext emptyList()
-
             val ctx = getContext(context) ?: return@withContext emptyList()
             val apis = PluginManager.getInstance(ctx).getActiveApis()
             if (apis.isEmpty()) return@withContext emptyList()
 
-            apis.take(6).map { api ->
-                async {
-                    try {
-                        val results = withTimeoutOrNull(12_000L) {
-                            api.search(cleanQuery)
-                        }.orEmpty()
-                        results.mapNotNull { sr -> mapSearchResponseToMedia(api, sr) }
-                    } catch (t: Throwable) {
-                        val root = t.cause ?: t
-                        lastPluginError = "${api.name} search: ${root.javaClass.name}: ${root.message}"
-                        emptyList()
+            supervisorScope {
+                apis.take(6).map { api ->
+                    async {
+                        try {
+                            val results = withTimeoutOrNull(12_000L) { api.search(cleanQuery) }.orEmpty()
+                            results.mapNotNull { sr -> mapSearchResponseToMedia(api, sr) }
+                        } catch (t: Throwable) {
+                            val root = t.cause ?: t
+                            lastPluginError = "${api.name} search: ${root.javaClass.name}: ${root.message}"
+                            emptyList()
+                        }
+                    }
+                }.awaitAll().flatten().distinctBy {
+                    when (it) {
+                        is Media.Movie -> it.id
+                        is Media.Tv -> it.id
+                        is Media.Person -> it.id
                     }
                 }
-            }.awaitAll().flatten().distinctBy {
-                when (it) {
-                    is Media.Movie -> it.id
-                    is Media.Tv -> it.id
-                    is Media.Person -> it.id
-                }
             }
         }
 
-    suspend fun loadMediaDetails(
-        context: Context,
-        mediaId: Int
-    ): Result<ResolvedPluginContent> = withContext(Dispatchers.IO) {
-        try {
-            detailsCache[mediaId]?.let { return@withContext Result.success(it) }
-            val item = mediaCache[mediaId]
-                ?: return@withContext Result.failure(IllegalStateException("Plugin item not found"))
-            val api = findApiByName(context, item.apiName)
-                ?: return@withContext Result.failure(IllegalStateException("Plugin ${item.apiName} is disabled"))
+    suspend fun loadMediaDetails(context: Context, mediaId: Int): Result<ResolvedPluginContent> =
+        withContext(Dispatchers.IO) {
+            try {
+                detailsCache[mediaId]?.let { return@withContext Result.success(it) }
+                val item = mediaCache[mediaId] ?: return@withContext Result.failure(IllegalStateException("Plugin item not found"))
+                val api = findApiByName(context, item.apiName) ?: return@withContext Result.failure(IllegalStateException("Plugin ${item.apiName} is disabled"))
+                val loaded: LoadResponse = withTimeoutOrNull(15_000L) { api.load(item.url) }
+                    ?: return@withContext Result.failure(IllegalStateException("Timed out loading details"))
 
-            val loaded: LoadResponse = withTimeoutOrNull(15_000L) {
-                api.load(item.url)
-            } ?: return@withContext Result.failure(IllegalStateException("Timed out loading details"))
-
-            val resolved = when (loaded) {
-                is MovieLoadResponse -> ResolvedPluginContent(
-                    title = loaded.name.ifBlank { item.title },
-                    plot = loaded.plot,
-                    year = loaded.year ?: item.year,
-                    isSeries = false,
-                    movieDataUrl = loaded.dataUrl.ifBlank { loaded.url },
-                    episodes = emptyList()
-                )
-                is TvSeriesLoadResponse -> ResolvedPluginContent(
-                    title = loaded.name.ifBlank { item.title },
-                    plot = loaded.plot,
-                    year = loaded.year ?: item.year,
-                    isSeries = true,
-                    movieDataUrl = null,
-                    episodes = loaded.episodes
-                )
-                is AnimeLoadResponse -> ResolvedPluginContent(
-                    title = loaded.name.ifBlank { item.title },
-                    plot = loaded.plot,
-                    year = loaded.year ?: item.year,
-                    isSeries = true,
-                    movieDataUrl = null,
-                    episodes = loaded.episodes.values.flatten()
-                )
-                else -> ResolvedPluginContent(
-                    title = loaded.name.ifBlank { item.title },
-                    plot = loaded.plot,
-                    year = loaded.year ?: item.year,
-                    isSeries = false,
-                    movieDataUrl = loaded.url,
-                    episodes = emptyList()
-                )
-            }
-            detailsCache[mediaId] = resolved
-            Result.success(resolved)
-        } catch (t: Throwable) {
-            val root = t.cause ?: t
-            Result.failure(IllegalStateException("${root.javaClass.name}: ${root.message}"))
-        }
-    }
-
-    suspend fun extractPlayableLinks(
-        context: Context,
-        mediaId: Int,
-        dataUrl: String
-    ): Result<List<ExtractorLink>> = withContext(Dispatchers.IO) {
-        try {
-            val item = mediaCache[mediaId]
-                ?: return@withContext Result.failure(IllegalStateException("Plugin item not found"))
-            val api = findApiByName(context, item.apiName)
-                ?: return@withContext Result.failure(IllegalStateException("Plugin ${item.apiName} is disabled"))
-
-            val collected = mutableListOf<ExtractorLink>()
-            withTimeoutOrNull(18_000L) {
-                api.loadLinks(
-                    data = dataUrl,
-                    isCasting = false,
-                    subtitleCallback = {},
-                    callback = { link -> synchronized(collected) { collected.add(link) } }
-                )
-            }
-
-            if (collected.isEmpty() &&
-                (dataUrl.contains(".m3u8", ignoreCase = true) || dataUrl.contains(".mp4", ignoreCase = true))
-            ) {
-                collected.add(
-                    ExtractorLink(
-                        source = api.name,
-                        name = "Direct Stream",
-                        url = dataUrl,
-                        isM3u8 = dataUrl.contains(".m3u8", ignoreCase = true)
+                val resolved = when (loaded) {
+                    is MovieLoadResponse -> ResolvedPluginContent(
+                        title = loaded.name.ifBlank { item.title }, plot = loaded.plot, year = loaded.year ?: item.year,
+                        isSeries = false, movieDataUrl = loaded.dataUrl.ifBlank { loaded.url }, episodes = emptyList()
                     )
-                )
-            }
-
-            val playable = collected
-                .filter { link ->
-                    link.url.startsWith("http", ignoreCase = true) &&
-                        link.type != ExtractorLinkType.TORRENT &&
-                        link.type != ExtractorLinkType.MAGNET &&
-                        !link.url.endsWith(".torrent", ignoreCase = true)
+                    is TvSeriesLoadResponse -> ResolvedPluginContent(
+                        title = loaded.name.ifBlank { item.title }, plot = loaded.plot, year = loaded.year ?: item.year,
+                        isSeries = true, movieDataUrl = null, episodes = loaded.episodes
+                    )
+                    is AnimeLoadResponse -> ResolvedPluginContent(
+                        title = loaded.name.ifBlank { item.title }, plot = loaded.plot, year = loaded.year ?: item.year,
+                        isSeries = true, movieDataUrl = null, episodes = loaded.episodes.values.flatten()
+                    )
+                    else -> ResolvedPluginContent(
+                        title = loaded.name.ifBlank { item.title }, plot = loaded.plot, year = loaded.year ?: item.year,
+                        isSeries = false, movieDataUrl = loaded.url, episodes = emptyList()
+                    )
                 }
-                .distinctBy { it.url }
-                .sortedByDescending { it.quality }
-
-            if (playable.isEmpty()) {
-                return@withContext Result.failure(IllegalStateException("No playable stream found"))
+                detailsCache[mediaId] = resolved
+                Result.success(resolved)
+            } catch (t: Throwable) {
+                val root = t.cause ?: t
+                Result.failure(IllegalStateException("${root.javaClass.name}: ${root.message}"))
             }
-            Result.success(playable)
-        } catch (t: Throwable) {
-            val root = t.cause ?: t
-            Result.failure(IllegalStateException("${root.javaClass.name}: ${root.message}"))
         }
-    }
 
-    private fun findApiByName(context: Context, apiName: String): MainAPI? {
-        return PluginManager.getInstance(context)
-            .getActiveApis()
-            .find { it.name.equals(apiName, ignoreCase = true) }
-    }
+    suspend fun extractPlayableLinks(context: Context, mediaId: Int, dataUrl: String): Result<List<ExtractorLink>> =
+        withContext(Dispatchers.IO) {
+            try {
+                val item = mediaCache[mediaId] ?: return@withContext Result.failure(IllegalStateException("Plugin item not found"))
+                val api = findApiByName(context, item.apiName) ?: return@withContext Result.failure(IllegalStateException("Plugin ${item.apiName} is disabled"))
+
+                val collected = mutableListOf<ExtractorLink>()
+                withTimeoutOrNull(18_000L) {
+                    api.loadLinks(data = dataUrl, isCasting = false, subtitleCallback = {}, callback = { link ->
+                        synchronized(collected) { collected.add(link) }
+                    })
+                }
+
+                if (collected.isEmpty() && (dataUrl.contains(".m3u8", true) || dataUrl.contains(".mp4", true))) {
+                    collected.add(ExtractorLink(source = api.name, name = "Direct Stream", url = dataUrl, isM3u8 = dataUrl.contains(".m3u8", true)))
+                }
+
+                val playable = collected
+                    .filter { it.url.startsWith("http", true) && it.type != ExtractorLinkType.TORRENT && it.type != ExtractorLinkType.MAGNET && !it.url.endsWith(".torrent", true) }
+                    .distinctBy { it.url }
+                    .sortedByDescending { it.quality }
+
+                if (playable.isEmpty()) return@withContext Result.failure(IllegalStateException("No playable stream found"))
+                Result.success(playable)
+            } catch (t: Throwable) {
+                val root = t.cause ?: t
+                Result.failure(IllegalStateException("${root.javaClass.name}: ${root.message}"))
+            }
+        }
+
+    private fun findApiByName(context: Context, apiName: String): MainAPI? =
+        PluginManager.getInstance(context).getActiveApis().find { it.name.equals(apiName, ignoreCase = true) }
 
     private fun mapSearchResponseToMedia(api: MainAPI, item: SearchResponse): Media? {
         if (item.name.isBlank() || item.url.isBlank()) return null
-
         val rawHash = "${api.name}_${item.url}".hashCode()
         val pluginMediaId = when {
             rawHash == 0 -> -1
             rawHash > 0 -> -rawHash
             else -> rawHash
         }
-
         val fixedPoster = api.fixUrlNull(item.posterUrl)
         val itemType = item.type ?: TvType.Movie
         val yearInt = when (item) {
@@ -405,42 +337,15 @@ object PluginRepository {
         }
 
         mediaCache[pluginMediaId] = PluginMediaItem(
-            id = pluginMediaId,
-            title = item.name,
-            url = api.fixUrl(item.url),
-            apiName = api.name,
-            posterUrl = fixedPoster,
-            type = itemType,
-            year = yearInt
+            id = pluginMediaId, title = item.name, url = api.fixUrl(item.url),
+            apiName = api.name, posterUrl = fixedPoster, type = itemType, year = yearInt
         )
 
-        val isSeries = itemType == TvType.TvSeries ||
-            itemType == TvType.Anime ||
-            itemType == TvType.AsianDrama ||
-            itemType == TvType.OVA
-
+        val isSeries = itemType == TvType.TvSeries || itemType == TvType.Anime || itemType == TvType.AsianDrama || itemType == TvType.OVA
         return if (isSeries) {
-            Media.Tv(
-                id = pluginMediaId,
-                name = item.name,
-                posterPath = fixedPoster,
-                backdropPath = fixedPoster,
-                overview = "Source: ${api.name}",
-                firstAirDate = yearInt?.toString(),
-                voteAverage = 8.0,
-                genreIds = emptyList()
-            )
+            Media.Tv(pluginMediaId, item.name, fixedPoster, fixedPoster, "Source: ${api.name}", yearInt?.toString(), 8.0, emptyList())
         } else {
-            Media.Movie(
-                id = pluginMediaId,
-                title = item.name,
-                posterPath = fixedPoster,
-                backdropPath = fixedPoster,
-                overview = "Source: ${api.name}",
-                releaseDate = yearInt?.toString(),
-                voteAverage = 8.0,
-                genreIds = emptyList()
-            )
+            Media.Movie(pluginMediaId, item.name, fixedPoster, fixedPoster, "Source: ${api.name}", yearInt?.toString(), 8.0, emptyList())
         }
     }
 }
