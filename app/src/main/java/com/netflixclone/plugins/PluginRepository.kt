@@ -143,7 +143,7 @@ object PluginRepository {
                             else emptyList()
 
                             for (pageData in pagesToLoad) {
-                                val response = withTimeoutOrNull(14_000L) {
+                                val response = withTimeoutOrNull(18_000L) {
                                     api.getMainPage(
                                         1,
                                         MainPageRequest(pageData.name, pageData.data, pageData.horizontalImages)
@@ -183,7 +183,8 @@ object PluginRepository {
             }
 
             if (perApiRows.isEmpty()) {
-                lastPluginError = errorList.firstOrNull()
+                val prov = apisToLoad.firstOrNull()?.name ?: "Plugin"
+                lastPluginError = errorList.firstOrNull() ?: "$prov returned 0 items"
                 return@withContext emptyList()
             }
 
@@ -215,7 +216,7 @@ object PluginRepository {
             apis.take(6).map { api ->
                 async {
                     try {
-                        withTimeoutOrNull(12_000L) { api.search(cleanQuery) }.orEmpty()
+                        withTimeoutOrNull(14_000L) { api.search(cleanQuery) }.orEmpty()
                             .mapNotNull { sr -> mapSearchResponseToMedia(api, sr) }
                     } catch (t: Throwable) {
                         val root = t.cause ?: t
@@ -239,8 +240,27 @@ object PluginRepository {
                 detailsCache[mediaId]?.let { return@withContext Result.success(it) }
                 val item = mediaCache[mediaId] ?: return@withContext Result.failure(IllegalStateException("Plugin item not found"))
                 val api = findApiByName(context, item.apiName) ?: return@withContext Result.failure(IllegalStateException("Plugin ${item.apiName} is disabled"))
-                val loaded: LoadResponse = withTimeoutOrNull(15_000L) { api.load(item.url) }
-                    ?: return@withContext Result.failure(IllegalStateException("Timed out loading details"))
+
+                var timedOut = true
+                val loaded: LoadResponse? = withTimeoutOrNull(18_000L) {
+                    val firstTry = api.load(item.url)
+                    val res = firstTry ?: if (
+                        !item.url.startsWith("http", ignoreCase = true) &&
+                        !item.url.trimStart().startsWith("{") &&
+                        !item.url.trimStart().startsWith("[")
+                    ) {
+                        api.load(api.fixUrl(item.url))
+                    } else null
+                    timedOut = false
+                    res
+                }
+
+                if (timedOut) {
+                    return@withContext Result.failure(IllegalStateException("Timed out loading details from ${item.apiName}"))
+                }
+                if (loaded == null) {
+                    return@withContext Result.failure(IllegalStateException("${item.apiName}.load() returned null"))
+                }
 
                 val ratingStr = loaded.score?.toFloat(10)?.takeIf { it > 0f }?.let { String.format("%.1f", it) }
                     ?: loaded.rating?.takeIf { it > 0 }?.let { String.format("%.1f", if (it > 100) it / 1000.0 else it.toDouble()) }
@@ -284,7 +304,7 @@ object PluginRepository {
 
                 val collected = mutableListOf<ExtractorLink>()
                 val subs = mutableListOf<SubtitleFile>()
-                withTimeoutOrNull(18_000L) {
+                withTimeoutOrNull(20_000L) {
                     api.loadLinks(
                         data = dataUrl,
                         isCasting = false,
@@ -321,7 +341,8 @@ object PluginRepository {
         PluginManager.getInstance(context).getActiveApis().find { it.name.equals(apiName, ignoreCase = true) }
 
     private fun mapSearchResponseToMedia(api: MainAPI, item: SearchResponse): Media? {
-        if (item.name.isBlank() || item.url.isBlank()) return null
+        if (item.url.isBlank()) return null
+        val displayTitle = item.name.ifBlank { api.name }
         val rawHash = "${api.name}_${item.url}".hashCode()
         val pluginMediaId = if (rawHash == 0) -1 else if (rawHash > 0) -rawHash else rawHash
         val fixedPoster = api.fixUrlNull(item.posterUrl)
@@ -333,15 +354,16 @@ object PluginRepository {
             else -> null
         }
 
+        // Preserve item.url verbatim so fix=false JSON/ID payloads are never corrupted
         mediaCache[pluginMediaId] = PluginMediaItem(
-            pluginMediaId, item.name, api.fixUrl(item.url), api.name, fixedPoster, itemType, yearInt
+            pluginMediaId, displayTitle, item.url, api.name, fixedPoster, itemType, yearInt
         )
 
         val isSeries = itemType == TvType.TvSeries || itemType == TvType.Anime || itemType == TvType.AsianDrama || itemType == TvType.OVA
         return if (isSeries) {
-            Media.Tv(pluginMediaId, item.name, fixedPoster, fixedPoster, "Source: ${api.name}", yearInt?.toString(), 8.0, emptyList())
+            Media.Tv(pluginMediaId, displayTitle, fixedPoster, fixedPoster, "Source: ${api.name}", yearInt?.toString(), 8.0, emptyList())
         } else {
-            Media.Movie(pluginMediaId, item.name, fixedPoster, fixedPoster, "Source: ${api.name}", yearInt?.toString(), 8.0, emptyList())
+            Media.Movie(pluginMediaId, displayTitle, fixedPoster, fixedPoster, "Source: ${api.name}", yearInt?.toString(), 8.0, emptyList())
         }
     }
 }
