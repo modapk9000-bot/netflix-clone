@@ -99,23 +99,32 @@ class MediaDetailsBottomSheet(
             result.onSuccess { content ->
                 resolvedPluginContent = content
                 binding.titleText.text = content.title
-                if (content.year != null) {
-                    binding.yearText.text = content.year.toString()
-                }
-                val epBadge = if (content.isSeries && content.episodes.isNotEmpty()) {
-                    " • ${content.episodes.size} Episodes (Tap Details & More to pick)"
-                } else {
-                    ""
-                }
-                binding.overviewText.text = (content.plot?.takeIf { it.isNotBlank() }
-                    ?: "Source: ${pluginItem.apiName}") + epBadge
+                if (content.year != null) binding.yearText.text = content.year.toString()
 
-                if (autoPlay) {
-                    playPluginMedia(episodeIndex = 0, showServerPicker = false)
+                if (!content.posterUrl.isNullOrBlank()) {
+                    Glide.with(this@MediaDetailsBottomSheet)
+                        .load(content.posterUrl)
+                        .transform(CenterCrop(), RoundedCorners(8))
+                        .into(binding.posterImage)
                 }
+
+                val metaParts = buildList {
+                    content.ratingText?.let { add("★ $it") }
+                    content.durationMins?.takeIf { it > 0 }?.let { add("${it}m") }
+                    if (content.isSeries && content.episodes.isNotEmpty()) add("${content.episodes.size} Ep")
+                }
+                if (metaParts.isNotEmpty()) {
+                    binding.runtimeText.text = metaParts.joinToString(" • ")
+                    binding.runtimeText.visibility = View.VISIBLE
+                }
+
+                val tagLine = content.tags.take(3).takeIf { it.isNotEmpty() }?.joinToString(" • ")
+                val plotText = content.plot?.takeIf { it.isNotBlank() } ?: "Source: ${pluginItem.apiName}"
+                binding.overviewText.text = if (tagLine != null) "$tagLine\n$plotText" else plotText
+
+                if (autoPlay) playPluginMedia(episodeIndex = 0, showServerPicker = false)
             }.onFailure { err ->
-                binding.overviewText.text =
-                    "Could not load details (${err.message ?: "error"}). Tap Play to retry."
+                binding.overviewText.text = "Could not load details (${err.message ?: "error"}). Tap Play to retry."
             }
         }
     }
@@ -129,22 +138,15 @@ class MediaDetailsBottomSheet(
                     resolvedPluginContent = it
                 }
             }
-
             if (content == null) {
                 Toast.makeText(requireContext(), "Failed to load episodes/servers", Toast.LENGTH_SHORT).show()
                 return@launch
             }
-
             if (content.isSeries && content.episodes.isNotEmpty()) {
-                val labels = content.episodes.mapIndexed { idx, ep ->
-                    buildEpisodeLabel(idx, ep)
-                }.toTypedArray()
-
+                val labels = content.episodes.mapIndexed { idx, ep -> buildEpisodeLabel(idx, ep) }.toTypedArray()
                 AlertDialog.Builder(requireContext(), android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setTitle("${content.title} - Select Episode")
-                    .setItems(labels) { _, which ->
-                        playPluginMedia(episodeIndex = which, showServerPicker = false)
-                    }
+                    .setItems(labels) { _, which -> playPluginMedia(episodeIndex = which, showServerPicker = true) }
                     .setNegativeButton("Cancel", null)
                     .show()
             } else {
@@ -164,7 +166,6 @@ class MediaDetailsBottomSheet(
                     resolvedPluginContent = it
                 }
             }
-
             if (content == null) {
                 isResolvingStream = false
                 Toast.makeText(requireContext(), "Failed to load media info", Toast.LENGTH_SHORT).show()
@@ -172,12 +173,7 @@ class MediaDetailsBottomSheet(
             }
 
             val selectedEpisode = content.episodes.getOrNull(episodeIndex)
-            val targetDataUrl = if (content.isSeries) {
-                selectedEpisode?.data
-            } else {
-                content.movieDataUrl
-            }
-
+            val targetDataUrl = if (content.isSeries) selectedEpisode?.data else content.movieDataUrl
             if (targetDataUrl.isNullOrBlank()) {
                 isResolvingStream = false
                 Toast.makeText(requireContext(), "No stream data available", Toast.LENGTH_SHORT).show()
@@ -186,15 +182,9 @@ class MediaDetailsBottomSheet(
 
             val playTitle = if (selectedEpisode != null) {
                 "${content.title} - ${buildEpisodeLabel(episodeIndex, selectedEpisode)}"
-            } else {
-                content.title
-            }
+            } else content.title
 
-            val linksResult = PluginRepository.extractPlayableLinks(
-                requireContext(),
-                data.mediaId,
-                targetDataUrl
-            )
+            val linksResult = PluginRepository.extractPlayableLinks(requireContext(), data.mediaId, targetDataUrl)
             isResolvingStream = false
 
             linksResult.onSuccess { links ->
@@ -203,11 +193,14 @@ class MediaDetailsBottomSheet(
                         val q = if (link.quality > 0) " (${link.quality}p)" else ""
                         "${link.name}$q"
                     }.toTypedArray()
-
                     AlertDialog.Builder(requireContext(), android.R.style.Theme_DeviceDefault_Dialog_Alert)
                         .setTitle("Select Server / Quality")
                         .setItems(serverLabels) { _, which ->
                             val chosen = links[which]
+                            PluginRepository.lastStreamHeaders = buildMap {
+                                putAll(chosen.headers)
+                                if (chosen.referer.isNotBlank() && !containsKey("Referer")) put("Referer", chosen.referer)
+                            }
                             PlayerActivity.start(requireContext(), title = playTitle, streamUrl = chosen.url)
                             dismiss()
                         }
@@ -220,11 +213,7 @@ class MediaDetailsBottomSheet(
                 }
             }.onFailure { err ->
                 binding.overviewText.text = content.plot ?: "Stream error: ${err.message}"
-                Toast.makeText(
-                    requireContext(),
-                    "Stream error: ${err.message ?: "No link found"}",
-                    Toast.LENGTH_LONG
-                ).show()
+                Toast.makeText(requireContext(), "Stream error: ${err.message ?: "No link found"}", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -237,8 +226,7 @@ class MediaDetailsBottomSheet(
     }
 
     companion object {
-        fun newInstance(data: MediaBsData, autoPlay: Boolean = false): MediaDetailsBottomSheet {
-            return MediaDetailsBottomSheet(data, autoPlay)
-        }
+        fun newInstance(data: MediaBsData, autoPlay: Boolean = false): MediaDetailsBottomSheet =
+            MediaDetailsBottomSheet(data, autoPlay)
     }
 }
