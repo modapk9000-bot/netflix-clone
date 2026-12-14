@@ -124,7 +124,11 @@ class MediaDetailsBottomSheet(
 
                 if (autoPlay) playPluginMedia(episodeIndex = 0, showServerPicker = false)
             }.onFailure { err ->
-                binding.overviewText.text = "Could not load details (${err.message ?: "error"}). Tap Play to retry."
+                val msg = err.message ?: "Unknown error"
+                binding.overviewText.text = "Details error: $msg"
+                if (autoPlay) {
+                    showErrorDialog("Media Load Error", msg)
+                }
             }
         }
     }
@@ -134,14 +138,16 @@ class MediaDetailsBottomSheet(
         viewLifecycleOwner.lifecycleScope.launch {
             val content = resolvedPluginContent ?: run {
                 binding.overviewText.text = "Fetching episodes & servers..."
-                PluginRepository.loadMediaDetails(requireContext(), data.mediaId).getOrNull()?.also {
-                    resolvedPluginContent = it
+                val res = PluginRepository.loadMediaDetails(requireContext(), data.mediaId)
+                res.onFailure { err ->
+                    val msg = err.message ?: "Unknown error"
+                    binding.overviewText.text = "Details error: $msg"
+                    showErrorDialog("Details Error", msg)
+                    return@launch
                 }
-            }
-            if (content == null) {
-                Toast.makeText(requireContext(), "Failed to load episodes/servers", Toast.LENGTH_SHORT).show()
-                return@launch
-            }
+                res.getOrNull()?.also { resolvedPluginContent = it }
+            } ?: return@launch
+
             if (content.isSeries && content.episodes.isNotEmpty()) {
                 val labels = content.episodes.mapIndexed { idx, ep -> buildEpisodeLabel(idx, ep) }.toTypedArray()
                 AlertDialog.Builder(requireContext(), android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -162,13 +168,19 @@ class MediaDetailsBottomSheet(
 
         viewLifecycleOwner.lifecycleScope.launch {
             val content = resolvedPluginContent ?: run {
-                PluginRepository.loadMediaDetails(requireContext(), data.mediaId).getOrNull()?.also {
-                    resolvedPluginContent = it
+                val res = PluginRepository.loadMediaDetails(requireContext(), data.mediaId)
+                res.onFailure { err ->
+                    isResolvingStream = false
+                    val msg = err.message ?: "Unknown error"
+                    binding.overviewText.text = "Load error: $msg"
+                    showErrorDialog("Media Load Error", msg)
+                    return@launch
                 }
+                res.getOrNull()?.also { resolvedPluginContent = it }
             }
+
             if (content == null) {
                 isResolvingStream = false
-                Toast.makeText(requireContext(), "Failed to load media info", Toast.LENGTH_SHORT).show()
                 return@launch
             }
 
@@ -212,10 +224,20 @@ class MediaDetailsBottomSheet(
                     dismiss()
                 }
             }.onFailure { err ->
-                binding.overviewText.text = content.plot ?: "Stream error: ${err.message}"
-                Toast.makeText(requireContext(), "Stream error: ${err.message ?: "No link found"}", Toast.LENGTH_LONG).show()
+                val msg = err.message ?: "No link found"
+                binding.overviewText.text = "Stream error: $msg"
+                showErrorDialog("Stream Extraction Error", msg)
             }
         }
+    }
+
+    private fun showErrorDialog(title: String, message: String) {
+        if (!isAdded) return
+        AlertDialog.Builder(requireContext(), android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton("Close", null)
+            .show()
     }
 
     private fun buildEpisodeLabel(index: Int, ep: Episode): String {
