@@ -34,13 +34,10 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +63,9 @@ object Tab {
     const val CATEGORIES = "Categories"
 }
 
+private val TV_KEYS = listOf("series", "show", "tv", "drama", "korean", "anime", "special", "season", "web", "serial", "stories", "original")
+private val MOVIE_KEYS = listOf("movie", "film", "cinema", "bollywood", "hollywood", "tollywood", "kollywood", "blockbuster", "release")
+
 @Composable
 fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     val feedList = feedViewModel.feedList.value
@@ -81,6 +81,12 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     val lifecycle = LocalLifecycleOwner.current
     val pm = remember { PluginManager.getInstance(act) }
     val scope = rememberCoroutineScope()
+    val statusTop = with(LocalDensity.current) {
+        if (isTv) 0.dp else {
+            val id = act.resources.getIdentifier("status_bar_height", "dimen", "android")
+            if (id > 0) act.resources.getDimensionPixelSize(id).toDp() else 28.dp
+        }
+    }
 
     var providers by remember { mutableStateOf<List<String>>(emptyList()) }
     var selectedProv by remember { mutableStateOf<String?>(null) }
@@ -112,12 +118,34 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     }
 
     val rawItems = feedList.data.orEmpty()
-    val items = remember(rawItems, filter) {
-        if (filter == null) rawItems else {
+    val hasPlugin = remember(rawItems) {
+        rawItems.any { item ->
+            val m = if (item is FeedItem.Header) item.data else (item as? FeedItem.HorizontalList)?.data?.firstOrNull()
+            val id = when (m) { is Media.Movie -> m.id; is Media.Tv -> m.id; else -> 0 }
+            id != 0 && PluginRepository.isPluginMedia(id)
+        }
+    }
+    val items = remember(rawItems, filter, isLoading, providers, hasPlugin) {
+        if (providers.isNotEmpty() && isLoading && !hasPlugin) emptyList()
+        else if (filter == null) rawItems
+        else {
             val wantTv = filter == Tab.TV_SHOWS
             val rows = rawItems.filterIsInstance<FeedItem.HorizontalList>().mapNotNull { r ->
-                val matched = r.data.filter { if (wantTv) it is Media.Tv else it is Media.Movie }
-                if (matched.isNotEmpty()) FeedItem.HorizontalList(r.title, matched, r.isLarge) else null
+                val t = r.title.lowercase()
+                val tvRow = TV_KEYS.any { t.contains(it) }
+                val movRow = MOVIE_KEYS.any { t.contains(it) }
+                when {
+                    wantTv && tvRow && !movRow -> r
+                    !wantTv && movRow && !tvRow -> r
+                    (wantTv && movRow && !tvRow) || (!wantTv && tvRow && !movRow) -> null
+                    else -> {
+                        val sub = r.data.filter { if (wantTv) it is Media.Tv else it is Media.Movie }
+                        if (sub.isNotEmpty() && sub.size < r.data.size) FeedItem.HorizontalList(r.title, sub, r.isLarge)
+                        else if (wantTv && r.data.all { it is Media.Tv }) r
+                        else if (!wantTv && r.data.all { it is Media.Movie } && !tvRow) r
+                        else null
+                    }
+                }
             }
             if (rows.isEmpty()) rawItems else buildList {
                 rows.first().data.firstOrNull()?.let { add(FeedItem.Header(it)) }
@@ -137,6 +165,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     var plugFocus by remember { mutableStateOf(false) }
     var searchFocus by remember { mutableStateOf(false) }
     val padX = if (isTv) 24.dp else 0.dp
+    fun toPlay(e: KeyEvent) = e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown && runCatching { playFocus.requestFocus() }.isSuccess
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         LazyColumn(state = listState, contentPadding = PaddingValues(start = padX, end = padX, bottom = 78.dp)) {
@@ -153,24 +182,21 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
         }
 
         Column(
-            Modifier.fillMaxWidth().background(
-                if (scrolled) Brush.verticalGradient(listOf(topBg, topBg))
-                else Brush.verticalGradient(listOf(Color(0xCC000000), Color(0x55000000), Color.Transparent))
-            ).padding(horizontal = if (isTv) 24.dp else 14.dp)
+            Modifier.fillMaxWidth()
+                .background(if (scrolled) Brush.verticalGradient(listOf(topBg, topBg)) else Brush.verticalGradient(listOf(Color(0xDD000000), Color(0x66000000), Color.Transparent)))
+                .padding(top = statusTop).padding(horizontal = if (isTv) 24.dp else 14.dp)
         ) {
-            Row(Modifier.fillMaxWidth().height(54.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(52.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Image(painterResource(R.drawable.ic_netflix_short_logo), "Nightflix", Modifier.size(30.dp))
+                    Image(painterResource(R.drawable.ic_netflix_short_logo), "Nightflix", Modifier.size(28.dp))
                     Text(selectedProv?.takeIf { it.isNotBlank() } ?: "For You", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
-                        Modifier.height(34.dp).graphicsLayer { val s = if (plugFocus) 1.06f else 1f; scaleX = s; scaleY = s }
-                            .clip(RoundedCornerShape(17.dp))
-                            .background(if (plugFocus) Color.White.copy(alpha = 0.28f) else Color(0x9916161C))
-                            .border(if (plugFocus) 2.dp else 1.dp, if (plugFocus) Color.White else Color.White.copy(alpha = 0.28f), RoundedCornerShape(17.dp))
-                            .onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown) runCatching { playFocus.requestFocus() }.isSuccess else false }
-                            .onFocusChanged { plugFocus = it.isFocused }
+                        Modifier.height(32.dp).graphicsLayer { val s = if (plugFocus) 1.06f else 1f; scaleX = s; scaleY = s }
+                            .clip(RoundedCornerShape(16.dp)).background(if (plugFocus) Color.White.copy(alpha = 0.28f) else Color(0x9916161C))
+                            .border(if (plugFocus) 2.dp else 1.dp, if (plugFocus) Color.White else Color.White.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+                            .onPreviewKeyEvent(::toPlay).onFocusChanged { plugFocus = it.isFocused }
                             .clickable(remember { MutableInteractionSource() }, if (isTv) null else rememberRipple(bounded = true)) { act.startActivity(Intent(act, PluginsActivity::class.java)) }
                             .padding(horizontal = 11.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -179,14 +205,13 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                         Text("Plugins", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Box(
-                        Modifier.size(38.dp).graphicsLayer { val s = if (searchFocus) 1.08f else 1f; scaleX = s; scaleY = s }
+                        Modifier.size(36.dp).graphicsLayer { val s = if (searchFocus) 1.08f else 1f; scaleX = s; scaleY = s }
                             .clip(CircleShape).background(if (searchFocus) Color.White.copy(alpha = 0.25f) else Color(0x8816161C))
                             .border(if (searchFocus) 2.dp else 0.dp, if (searchFocus) Color.White else Color.Transparent, CircleShape)
-                            .onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown) runCatching { playFocus.requestFocus() }.isSuccess else false }
-                            .onFocusChanged { searchFocus = it.isFocused }
+                            .onPreviewKeyEvent(::toPlay).onFocusChanged { searchFocus = it.isFocused }
                             .clickable(remember { MutableInteractionSource() }, if (isTv) null else rememberRipple(bounded = true)) { act.startActivity(Intent(act, SearchActivity::class.java)) },
                         contentAlignment = Alignment.Center
-                    ) { Icon(Icons.Filled.Search, "Search", Modifier.size(22.dp), tint = Color.White) }
+                    ) { Icon(Icons.Filled.Search, "Search", Modifier.size(21.dp), tint = Color.White) }
                 }
             }
 
@@ -198,27 +223,27 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                         }
                     }
                     if (filter == null || filter == Tab.TV_SHOWS) {
-                        FilterPill(Tab.TV_SHOWS, filter == Tab.TV_SHOWS, isTv, false, playFocus) { filter = if (filter == Tab.TV_SHOWS) null else Tab.TV_SHOWS }
+                        FilterPill(Tab.TV_SHOWS, filter == Tab.TV_SHOWS, isTv, false, ::toPlay) {
+                            filter = if (filter == Tab.TV_SHOWS) null else Tab.TV_SHOWS; scope.launch { listState.scrollToItem(0) }
+                        }
                     }
                     if (filter == null || filter == Tab.MOVIES) {
-                        FilterPill(Tab.MOVIES, filter == Tab.MOVIES, isTv, false, playFocus) { filter = if (filter == Tab.MOVIES) null else Tab.MOVIES }
+                        FilterPill(Tab.MOVIES, filter == Tab.MOVIES, isTv, false, ::toPlay) {
+                            filter = if (filter == Tab.MOVIES) null else Tab.MOVIES; scope.launch { listState.scrollToItem(0) }
+                        }
                     }
-                    FilterPill(Tab.CATEGORIES, showCats, isTv, true, playFocus) { showCats = true }
+                    FilterPill(Tab.CATEGORIES, showCats, isTv, true, ::toPlay) { showCats = true }
                 }
             }
         }
 
         PluginFeedOverlay(act, isTv, isLoading, errorMsg, providers, selectedProv) { chosen ->
-            filter = null
-            PluginRepository.clearCrashState(act)
-            pm.setSelectedProviderName(chosen)
-            selectedProv = chosen
-            feedViewModel.fetchData(chosen)
+            filter = null; PluginRepository.clearCrashState(act); pm.setSelectedProviderName(chosen); selectedProv = chosen; feedViewModel.fetchData(chosen)
         }
 
         if (showCats) {
             Box(Modifier.fillMaxSize().background(Color(0xEE08080C)).clickable { showCats = false }) {
-                LazyColumn(Modifier.fillMaxSize().padding(top = 64.dp, bottom = 96.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(22.dp)) {
+                LazyColumn(Modifier.fillMaxSize().padding(top = statusTop + 56.dp, bottom = 96.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(22.dp)) {
                     item {
                         Text("Home", color = if (filter == null) Color.White else Color(0xFFB0B0BA), fontSize = 20.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.clickable { filter = null; showCats = false; scope.launch { listState.animateScrollToItem(0) } })
@@ -237,14 +262,13 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
 }
 
 @Composable
-private fun FilterPill(label: String, sel: Boolean, isTv: Boolean, chevron: Boolean, playFocus: FocusRequester, onClick: () -> Unit) {
+private fun FilterPill(label: String, sel: Boolean, isTv: Boolean, chevron: Boolean, onDown: (KeyEvent) -> Boolean, onClick: () -> Unit) {
     var focus by remember { mutableStateOf(false) }
     Row(
         Modifier.height(32.dp).graphicsLayer { val s = if (focus) 1.06f else 1f; scaleX = s; scaleY = s }
             .clip(RoundedCornerShape(16.dp)).background(if (sel) Color.White else Color(0x8814141A))
             .border(if (focus) 2.dp else 1.dp, if (focus || sel) Color.White else Color.White.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-            .onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown) runCatching { playFocus.requestFocus() }.isSuccess else false }
-            .onFocusChanged { focus = it.isFocused }
+            .onPreviewKeyEvent(onDown).onFocusChanged { focus = it.isFocused }
             .clickable(remember { MutableInteractionSource() }, if (isTv) null else rememberRipple(bounded = true), onClick = onClick)
             .padding(horizontal = 13.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)
