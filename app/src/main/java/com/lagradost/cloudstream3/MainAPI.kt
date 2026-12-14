@@ -5,9 +5,6 @@ import com.lagradost.cloudstream3.utils.AppUtils
 import com.lagradost.cloudstream3.utils.ExtractorApi
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.loadExtractor as utilsLoadExtractor
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import okhttp3.Interceptor
 import java.text.SimpleDateFormat
 import java.util.EnumSet
@@ -241,10 +238,6 @@ fun base64Encode(array: ByteArray): String =
     String(Base64.encode(array, Base64.NO_WRAP), Charsets.UTF_8)
 
 fun httpsify(url: String): String = if (url.startsWith("//")) "https:$url" else url
-
-suspend fun <A, B> Iterable<A>.amap(f: suspend (A) -> B): List<B> = coroutineScope {
-    map { async { f(it) } }.awaitAll()
-}
 
 suspend fun <A, B> Iterable<A>.apmap(f: suspend (A) -> B): List<B> = amap(f)
 
