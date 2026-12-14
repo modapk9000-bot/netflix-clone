@@ -4,27 +4,49 @@ import android.util.Base64
 import com.lagradost.cloudstream3.utils.AppUtils
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.loadExtractor as utilsLoadExtractor
-import kotlinx.coroutines.Dispatchers
+import com.lagradost.nicehttp.Requests
+import com.lagradost.nicehttp.ResponseParser
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withContext
-import okhttp3.FormBody
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
-import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.jsoup.Jsoup
-import org.jsoup.nodes.Document
-import java.net.Proxy
 import java.util.concurrent.TimeUnit
+import kotlin.reflect.KClass
 
 const val USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+val mapper = AppUtils.mapper
+
+private val jacksonResponseParser = object : ResponseParser {
+    override fun <T : Any> parse(text: String, kClass: KClass<T>): T {
+        return AppUtils.mapper.readValue(text, kClass.java)
+    }
+
+    override fun <T : Any> parseSafe(text: String, kClass: KClass<T>): T? {
+        return try {
+            AppUtils.mapper.readValue(text, kClass.java)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    override fun writeValueAsString(obj: Any): String {
+        return AppUtils.mapper.writeValueAsString(obj)
+    }
+}
+
+var app = Requests(
+    baseClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build(),
+    defaultHeaders = mapOf("User-Agent" to USER_AGENT),
+    responseParser = jacksonResponseParser
+)
 
 fun mainPageOf(vararg elements: Pair<String, String>): List<MainPageData> {
     return elements.map { MainPageData(name = it.second, data = it.first) }
@@ -53,256 +75,33 @@ fun getQualityFromString(string: String?): SearchQuality {
     }
 }
 
-inline fun <reified T> parseJson(value: String): T {
-    return AppUtils.parseJson(value)
+fun SearchResponse.addPoster(url: String?, headers: Map<String, String>? = null) {
+    this.posterUrl = url
+    if (headers != null) this.posterHeaders = headers
 }
 
-inline fun <reified T> tryParseJson(value: String?): T? {
-    return AppUtils.tryParseJson(value)
+fun SearchResponse.addQuality(quality: String?) {
+    this.quality = getQualityFromString(quality)
 }
 
-fun base64Decode(string: String): String {
-    return String(Base64.decode(string, Base64.DEFAULT), Charsets.UTF_8)
-}
+inline fun <reified T> parseJson(value: String): T = AppUtils.parseJson(value)
 
-fun base64DecodeArray(string: String): ByteArray {
-    return Base64.decode(string, Base64.DEFAULT)
-}
+inline fun <reified T> tryParseJson(value: String?): T? = AppUtils.tryParseJson(value)
 
-fun base64Encode(array: ByteArray): String {
-    return String(Base64.encode(array, Base64.NO_WRAP), Charsets.UTF_8)
-}
+fun base64Decode(string: String): String =
+    String(Base64.decode(string, Base64.DEFAULT), Charsets.UTF_8)
 
-fun httpsify(url: String): String {
-    return if (url.startsWith("//")) "https:$url" else url
-}
+fun base64DecodeArray(string: String): ByteArray =
+    Base64.decode(string, Base64.DEFAULT)
+
+fun base64Encode(array: ByteArray): String =
+    String(Base64.encode(array, Base64.NO_WRAP), Charsets.UTF_8)
+
+fun httpsify(url: String): String =
+    if (url.startsWith("//")) "https:$url" else url
 
 suspend fun <A, B> Iterable<A>.apmap(f: suspend (A) -> B): List<B> = coroutineScope {
     map { async { f(it) } }.awaitAll()
-}
-
-data class NiceFile(
-    val name: String,
-    val fileName: String,
-    val body: RequestBody
-)
-
-data class NiceResponse(
-    val url: String,
-    val code: Int,
-    val text: String,
-    val headers: Map<String, String>,
-    val cookies: Map<String, String> = emptyMap(),
-    val bytes: ByteArray = text.toByteArray(Charsets.UTF_8)
-) {
-    val isSuccessful: Boolean
-        get() = code in 200..299
-
-    val document: Document by lazy { Jsoup.parse(text, url) }
-
-    inline fun <reified T> parsed(): T {
-        return AppUtils.parseJson(text)
-    }
-
-    inline fun <reified T> parsedSafe(): T? {
-        return AppUtils.tryParseJson(text)
-    }
-}
-
-object app {
-    const val DEFAULT_USER_AGENT = USER_AGENT
-
-    var defaultCacheTime: Int = 0
-    var defaultCacheUnit: TimeUnit = TimeUnit.MINUTES
-    var defaultTimeOut: Long = 15L
-
-    val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
-    }
-
-    private fun buildClient(
-        allowRedirects: Boolean,
-        timeout: Long,
-        interceptor: Interceptor?,
-        proxy: Proxy?
-    ): OkHttpClient {
-        val needsCustom = !allowRedirects || timeout != 15L || interceptor != null || proxy != null
-        if (!needsCustom) return client
-        return client.newBuilder().apply {
-            followRedirects(allowRedirects)
-            followSslRedirects(allowRedirects)
-            if (timeout > 0) {
-                connectTimeout(timeout, TimeUnit.SECONDS)
-                readTimeout(timeout, TimeUnit.SECONDS)
-            }
-            if (interceptor != null) {
-                addInterceptor(interceptor)
-            }
-            if (proxy != null) {
-                proxy(proxy)
-            }
-        }.build()
-    }
-
-    private fun parseCookiesFromHeaders(setCookieValues: List<String>): Map<String, String> {
-        if (setCookieValues.isEmpty()) return emptyMap()
-        val result = mutableMapOf<String, String>()
-        for (raw in setCookieValues) {
-            val firstPart = raw.substringBefore(';').trim()
-            val eqIndex = firstPart.indexOf('=')
-            if (eqIndex > 0) {
-                val key = firstPart.substring(0, eqIndex).trim()
-                val value = firstPart.substring(eqIndex + 1).trim()
-                if (key.isNotEmpty()) {
-                    result[key] = value
-                }
-            }
-        }
-        return result
-    }
-
-    suspend fun get(
-        url: String,
-        headers: Map<String, String> = mapOf(),
-        referer: String? = null,
-        params: Map<String, String> = mapOf(),
-        cookies: Map<String, String> = mapOf(),
-        allowRedirects: Boolean = true,
-        cacheTime: Int = defaultCacheTime,
-        cacheUnit: TimeUnit = defaultCacheUnit,
-        timeout: Long = defaultTimeOut,
-        interceptor: Interceptor? = null,
-        verify: Boolean = true,
-        proxy: Proxy? = null,
-        allowUrlEncoding: Boolean = false
-    ): NiceResponse = withContext(Dispatchers.IO) {
-        val finalUrl = if (params.isNotEmpty()) {
-            val builder = url.toHttpUrlOrNull()?.newBuilder()
-            if (builder != null) {
-                params.forEach { (k, v) -> builder.addQueryParameter(k, v) }
-                builder.build().toString()
-            } else url
-        } else url
-
-        val reqBuilder = Request.Builder()
-            .url(finalUrl)
-            .header("User-Agent", headers["User-Agent"] ?: DEFAULT_USER_AGENT)
-
-        if (!referer.isNullOrBlank()) {
-            reqBuilder.header("Referer", referer)
-        }
-        if (cookies.isNotEmpty()) {
-            val cookieHeader = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
-            reqBuilder.header("Cookie", cookieHeader)
-        }
-        headers.forEach { (k, v) ->
-            if (!k.equals("User-Agent", ignoreCase = true)) {
-                reqBuilder.header(k, v)
-            }
-        }
-
-        val activeClient = buildClient(allowRedirects, timeout, interceptor, proxy)
-        activeClient.newCall(reqBuilder.build()).execute().use { resp ->
-            val rawBytes = resp.body?.bytes() ?: ByteArray(0)
-            val bodyStr = String(rawBytes, Charsets.UTF_8)
-            val respHeaders = resp.headers.toMultimap().mapValues { it.value.joinToString(", ") }
-            val respCookies = parseCookiesFromHeaders(resp.headers.values("Set-Cookie"))
-            NiceResponse(
-                url = resp.request.url.toString(),
-                code = resp.code,
-                text = bodyStr,
-                headers = respHeaders,
-                cookies = respCookies,
-                bytes = rawBytes
-            )
-        }
-    }
-
-    suspend fun post(
-        url: String,
-        headers: Map<String, String> = mapOf(),
-        referer: String? = null,
-        params: Map<String, String> = mapOf(),
-        cookies: Map<String, String> = mapOf(),
-        data: Map<String, String> = mapOf(),
-        files: List<NiceFile> = listOf(),
-        json: Any? = null,
-        requestBody: RequestBody? = null,
-        allowRedirects: Boolean = true,
-        cacheTime: Int = defaultCacheTime,
-        cacheUnit: TimeUnit = defaultCacheUnit,
-        timeout: Long = defaultTimeOut,
-        interceptor: Interceptor? = null,
-        verify: Boolean = true,
-        proxy: Proxy? = null,
-        allowUrlEncoding: Boolean = false
-    ): NiceResponse = withContext(Dispatchers.IO) {
-        val finalUrl = if (params.isNotEmpty()) {
-            val builder = url.toHttpUrlOrNull()?.newBuilder()
-            if (builder != null) {
-                params.forEach { (k, v) -> builder.addQueryParameter(k, v) }
-                builder.build().toString()
-            } else url
-        } else url
-
-        val body: RequestBody = when {
-            requestBody != null -> requestBody
-            json != null -> {
-                val jsonStr = if (json is String) json else AppUtils.toJson(json)
-                jsonStr.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
-            }
-            files.isNotEmpty() -> {
-                MultipartBody.Builder().setType(MultipartBody.FORM).apply {
-                    data.forEach { (k, v) -> addFormDataPart(k, v) }
-                    files.forEach { f -> addFormDataPart(f.name, f.fileName, f.body) }
-                }.build()
-            }
-            else -> {
-                FormBody.Builder().apply {
-                    data.forEach { (k, v) -> add(k, v) }
-                }.build()
-            }
-        }
-
-        val reqBuilder = Request.Builder()
-            .url(finalUrl)
-            .post(body)
-            .header("User-Agent", headers["User-Agent"] ?: DEFAULT_USER_AGENT)
-
-        if (!referer.isNullOrBlank()) {
-            reqBuilder.header("Referer", referer)
-        }
-        if (cookies.isNotEmpty()) {
-            val cookieHeader = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
-            reqBuilder.header("Cookie", cookieHeader)
-        }
-        headers.forEach { (k, v) ->
-            if (!k.equals("User-Agent", ignoreCase = true)) {
-                reqBuilder.header(k, v)
-            }
-        }
-
-        val activeClient = buildClient(allowRedirects, timeout, interceptor, proxy)
-        activeClient.newCall(reqBuilder.build()).execute().use { resp ->
-            val rawBytes = resp.body?.bytes() ?: ByteArray(0)
-            val bodyStr = String(rawBytes, Charsets.UTF_8)
-            val respHeaders = resp.headers.toMultimap().mapValues { it.value.joinToString(", ") }
-            val respCookies = parseCookiesFromHeaders(resp.headers.values("Set-Cookie"))
-            NiceResponse(
-                url = resp.request.url.toString(),
-                code = resp.code,
-                text = bodyStr,
-                headers = respHeaders,
-                cookies = respCookies,
-                bytes = rawBytes
-            )
-        }
-    }
 }
 
 open class MainAPI {
@@ -336,21 +135,14 @@ open class MainAPI {
         }
     }
 
-    fun fixUrlNull(url: String?): String? {
-        return if (url.isNullOrBlank()) null else fixUrl(url)
-    }
+    fun fixUrlNull(url: String?): String? =
+        if (url.isNullOrBlank()) null else fixUrl(url)
 
-    fun mainPageOf(vararg elements: Pair<String, String>): List<MainPageData> {
-        return elements.map { MainPageData(name = it.second, data = it.first) }
-    }
+    fun mainPageOf(vararg elements: Pair<String, String>): List<MainPageData> =
+        elements.map { MainPageData(name = it.second, data = it.first) }
 
-    fun mainPage(
-        url: String,
-        name: String,
-        horizontalImages: Boolean = false
-    ): MainPageData {
-        return MainPageData(name = name, data = url, horizontalImages = horizontalImages)
-    }
+    fun mainPage(url: String, name: String, horizontalImages: Boolean = false): MainPageData =
+        MainPageData(name = name, data = url, horizontalImages = horizontalImages)
 
     fun newMovieSearchResponse(
         name: String,
@@ -397,12 +189,12 @@ open class MainAPI {
         ).apply(initializer)
     }
 
-    fun newMovieLoadResponse(
+    suspend fun newMovieLoadResponse(
         name: String,
         url: String,
         type: TvType,
         data: Any?,
-        initializer: MovieLoadResponse.() -> Unit = {}
+        initializer: suspend MovieLoadResponse.() -> Unit = {}
     ): MovieLoadResponse {
         return MovieLoadResponse(
             name = name,
@@ -410,15 +202,15 @@ open class MainAPI {
             apiName = this.name,
             type = type,
             dataUrl = data?.toString().orEmpty()
-        ).apply(initializer)
+        ).apply { initializer() }
     }
 
-    fun newTvSeriesLoadResponse(
+    suspend fun newTvSeriesLoadResponse(
         name: String,
         url: String,
         type: TvType,
         episodes: List<Episode>,
-        initializer: TvSeriesLoadResponse.() -> Unit = {}
+        initializer: suspend TvSeriesLoadResponse.() -> Unit = {}
     ): TvSeriesLoadResponse {
         return TvSeriesLoadResponse(
             name = name,
@@ -426,7 +218,7 @@ open class MainAPI {
             apiName = this.name,
             type = type,
             episodes = episodes
-        ).apply(initializer)
+        ).apply { initializer() }
     }
 
     suspend fun newAnimeLoadResponse(
@@ -446,23 +238,23 @@ open class MainAPI {
     fun newEpisode(
         data: Any?,
         initializer: Episode.() -> Unit = {}
-    ): Episode {
-        return Episode(data = data?.toString().orEmpty()).apply(initializer)
-    }
+    ): Episode = Episode(data = data?.toString().orEmpty()).apply(initializer)
+
+    fun newHomePageResponse(
+        name: String,
+        list: List<SearchResponse>,
+        hasNext: Boolean = false
+    ): HomePageResponse = HomePageResponse(listOf(HomePageList(name, list)), hasNext)
 
     fun newHomePageResponse(
         list: HomePageList,
         hasNext: Boolean = false
-    ): HomePageResponse {
-        return HomePageResponse(listOf(list), hasNext)
-    }
+    ): HomePageResponse = HomePageResponse(listOf(list), hasNext)
 
     fun newHomePageResponse(
         list: List<HomePageList>,
         hasNext: Boolean = false
-    ): HomePageResponse {
-        return HomePageResponse(list, hasNext)
-    }
+    ): HomePageResponse = HomePageResponse(list, hasNext)
 
     open fun getVideoInterceptor(extractorLink: ExtractorLink): Interceptor? = null
     open suspend fun extractorVerifier(extractorLink: ExtractorLink) {}
@@ -484,7 +276,5 @@ suspend fun loadExtractor(
     referer: String? = null,
     subtitleCallback: (SubtitleFile) -> Unit,
     callback: (ExtractorLink) -> Unit
-): Boolean {
-    return utilsLoadExtractor(url, referer, subtitleCallback, callback)
-}
+): Boolean = utilsLoadExtractor(url, referer, subtitleCallback, callback)
 
