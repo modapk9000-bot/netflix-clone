@@ -35,6 +35,15 @@ class FeedViewModel @Inject constructor() : ViewModel() {
     var pluginErrorMessage = mutableStateOf<String?>(null)
         private set
 
+    private var fetchJob: Job? = null
+
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        viewModelScope.launch(Dispatchers.Main) {
+            isLoadingPluginFeed.value = false
+            pluginErrorMessage.value = "${throwable.javaClass.name}: ${throwable.message}"
+        }
+    }
+
     fun getFeedPagedList(): LiveData<PagedList<com.netflixclone.data_models.FeedItem>> {
         feedItemsSourceFactory = FeedItemsSourceFactory(viewModelScope)
         return LivePagedListBuilder(feedItemsSourceFactory!!, getPagedListConfig()).build()
@@ -51,165 +60,125 @@ class FeedViewModel @Inject constructor() : ViewModel() {
     private fun buildDemoFeed(): List<FeedItem> {
         return listOf(
             FeedItem.Header(DemoData.heroMedia),
-            FeedItem.HorizontalList(
-                "Popular Movies",
-                DemoData.movies.map { it.toMediaMovie() },
-            ),
-            FeedItem.HorizontalList(
-                "Only on Nightflix",
-                DemoData.tvShows.map { it.toMediaTvShow() },
-                true,
-            ),
-            FeedItem.HorizontalList(
-                "Blockbuster Action",
-                DemoData.actionMovies.map { it.toMediaMovie() },
-                false,
-            ),
-            FeedItem.HorizontalList(
-                "Popular TV Shows",
-                DemoData.tvShows.map { it.toMediaTvShow() },
-                false,
-            ),
-            FeedItem.HorizontalList(
-                "Top Trending",
-                DemoData.trendingMedia,
-                true,
-            ),
+            FeedItem.HorizontalList("Popular Movies", DemoData.movies.map { it.toMediaMovie() }),
+            FeedItem.HorizontalList("Only on Nightflix", DemoData.tvShows.map { it.toMediaTvShow() }, true),
+            FeedItem.HorizontalList("Blockbuster Action", DemoData.actionMovies.map { it.toMediaMovie() }, false),
+            FeedItem.HorizontalList("Popular TV Shows", DemoData.tvShows.map { it.toMediaTvShow() }, false),
+            FeedItem.HorizontalList("Top Trending", DemoData.trendingMedia, true),
         )
     }
 
-    fun fetchData(selectedProviderName: String? = null) = viewModelScope.launch(Dispatchers.IO) {
-        isLoadingPluginFeed.value = true
-        val pluginRows = try {
-            PluginRepository.fetchHomeRows(selectedProviderName = selectedProviderName)
-        } catch (t: Throwable) {
-            PluginRepository.lastPluginError = "${t.javaClass.name}: ${t.message}"
-            emptyList()
-        }
-        isLoadingPluginFeed.value = false
-        pluginErrorMessage.value = PluginRepository.lastPluginError
-
-        if (pluginRows.isNotEmpty()) {
-            feedList.value = Resource(data = pluginRows)
-            return@launch
-        }
-
-        val trendingFirstDeferred = async { fetchTrendingFirst() }
-        val popularMoviesDeferred = async { fetchPopularMovies() }
-        val nightflixTvShowsDeferred = async { discoverNightflixTvShows() }
-        val actionMoviesDeferred = async { discoverActionMovies() }
-        val popularTvShowsDeferred = async { fetchPopularTvShows() }
-        val trendingDeferred = async { fetchTrending() }
-
-        val trendingFirst = trendingFirstDeferred.await() ?: DemoData.heroMedia
-        val popularMovies = popularMoviesDeferred.await().orEmpty().ifEmpty { DemoData.movies }
-        val nightflixTvShows = nightflixTvShowsDeferred.await().orEmpty().ifEmpty { DemoData.tvShows }
-        val actionMovies = actionMoviesDeferred.await().orEmpty().ifEmpty { DemoData.actionMovies }
-        val popularTvShows = popularTvShowsDeferred.await().orEmpty().ifEmpty { DemoData.tvShows }
-        val trending = trendingDeferred.await().orEmpty().ifEmpty { DemoData.trendingMedia }
-
-        val results = listOf(
-            FeedItem.Header(trendingFirst),
-            FeedItem.HorizontalList(
-                "Popular Movies",
-                popularMovies.map { it.toMediaMovie() },
-            ),
-            FeedItem.HorizontalList(
-                "Only on Nightflix",
-                nightflixTvShows.map { it.toMediaTvShow() },
-                true,
-            ),
-            FeedItem.HorizontalList(
-                "Blockbuster Action",
-                actionMovies.map { it.toMediaMovie() },
-                false,
-            ),
-            FeedItem.HorizontalList(
-                "Popular TV Shows",
-                popularTvShows.map { it.toMediaTvShow() },
-                false,
-            ),
-            FeedItem.HorizontalList(
-                "Top Trending",
-                trending,
-                true,
-            ),
-        )
-        feedList.value = Resource(data = results)
-    }
-
-    private suspend fun fetchTrendingFirst(): Media? {
-        return try {
-            val response = MediaRepository.fetchTrending("day")
-            val filteredResults = response.results.filter { it.mediaType != MediaType.PERSON }
-            if (filteredResults.isNotEmpty()) {
-                val dayOfMonth = Calendar.getInstance().get(Calendar.DAY_OF_MONTH)
-                val filteredResultsCount = filteredResults.count()
-                filteredResults.getOrNull(dayOfMonth % filteredResultsCount)
-            } else {
-                null
+    fun fetchData(selectedProviderName: String? = null) {
+        fetchJob?.cancel()
+        fetchJob = viewModelScope.launch(Dispatchers.IO + exceptionHandler) {
+            withContext(Dispatchers.Main) {
+                isLoadingPluginFeed.value = true
             }
-        } catch (e: Exception) {
-            null
+
+            val pluginRows = try {
+                PluginRepository.fetchHomeRows(selectedProviderName = selectedProviderName)
+            } catch (t: Throwable) {
+                PluginRepository.lastPluginError = "${t.javaClass.name}: ${t.message}"
+                emptyList()
+            }
+
+            val err = PluginRepository.lastPluginError
+            if (pluginRows.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    isLoadingPluginFeed.value = false
+                    pluginErrorMessage.value = err
+                    feedList.value = Resource(data = pluginRows)
+                }
+                return@launch
+            }
+
+            val trendingFirstDeferred = async { fetchTrendingFirst() }
+            val popularMoviesDeferred = async { fetchPopularMovies() }
+            val nightflixTvShowsDeferred = async { discoverNightflixTvShows() }
+            val actionMoviesDeferred = async { discoverActionMovies() }
+            val popularTvShowsDeferred = async { fetchPopularTvShows() }
+            val trendingDeferred = async { fetchTrending() }
+
+            val trendingFirst = trendingFirstDeferred.await() ?: DemoData.heroMedia
+            val popularMovies = popularMoviesDeferred.await().orEmpty().ifEmpty { DemoData.movies }
+            val nightflixTvShows = nightflixTvShowsDeferred.await().orEmpty().ifEmpty { DemoData.tvShows }
+            val actionMovies = actionMoviesDeferred.await().orEmpty().ifEmpty { DemoData.actionMovies }
+            val popularTvShows = popularTvShowsDeferred.await().orEmpty().ifEmpty { DemoData.tvShows }
+            val trending = trendingDeferred.await().orEmpty().ifEmpty { DemoData.trendingMedia }
+
+            val results = listOf(
+                FeedItem.Header(trendingFirst),
+                FeedItem.HorizontalList("Popular Movies", popularMovies.map { it.toMediaMovie() }),
+                FeedItem.HorizontalList("Only on Nightflix", nightflixTvShows.map { it.toMediaTvShow() }, true),
+                FeedItem.HorizontalList("Blockbuster Action", actionMovies.map { it.toMediaMovie() }, false),
+                FeedItem.HorizontalList("Popular TV Shows", popularTvShows.map { it.toMediaTvShow() }, false),
+                FeedItem.HorizontalList("Top Trending", trending, true),
+            )
+
+            withContext(Dispatchers.Main) {
+                isLoadingPluginFeed.value = false
+                pluginErrorMessage.value = err
+                feedList.value = Resource(data = results)
+            }
         }
     }
 
-    private suspend fun fetchPopularMovies(): List<Movie>? {
-        return try {
-            MediaRepository.fetchPopularMovies(1).results
-        } catch (e: Exception) {
-            null
-        }
+    private suspend fun fetchTrendingFirst(): Media? = try {
+        val response = MediaRepository.fetchTrending("day")
+        val filteredResults = response.results.filter { it.mediaType != MediaType.PERSON }
+        if (filteredResults.isNotEmpty()) {
+            val dayOfMonth = Calendar.getInstance().get(Calendar.DAY_OF_MONTH)
+            filteredResults.getOrNull(dayOfMonth % filteredResults.count())
+        } else null
+    } catch (_: Exception) {
+        null
     }
 
-    private suspend fun fetchPopularTvShows(): List<TvShow>? {
-        return try {
-            MediaRepository.fetchPopularTvShows(1).results
-        } catch (e: Exception) {
-            null
-        }
+    private suspend fun fetchPopularMovies(): List<Movie>? = try {
+        MediaRepository.fetchPopularMovies(1).results
+    } catch (_: Exception) {
+        null
     }
 
-    private suspend fun discoverNightflixTvShows(): List<TvShow>? {
-        return try {
-            MediaRepository.discoverTvShows(
-                voteCountGreater = 5000,
-                withWatchProviders = 8,
-                watchRegion = "IN"
-            ).results
-        } catch (e: Exception) {
-            null
-        }
+    private suspend fun fetchPopularTvShows(): List<TvShow>? = try {
+        MediaRepository.fetchPopularTvShows(1).results
+    } catch (_: Exception) {
+        null
     }
 
-    private suspend fun discoverActionMovies(): List<Movie>? {
-        return try {
-            MediaRepository.discoverMovies(
-                withGenres = "28",
-                sortBy = "vote_average.desc",
-                voteCountGreater = 1000,
-            ).results
-        } catch (e: Exception) {
-            null
-        }
+    private suspend fun discoverNightflixTvShows(): List<TvShow>? = try {
+        MediaRepository.discoverTvShows(
+            voteCountGreater = 5000,
+            withWatchProviders = 8,
+            watchRegion = "IN"
+        ).results
+    } catch (_: Exception) {
+        null
     }
 
-    private suspend fun fetchTrending(): List<Media>? {
-        return try {
-            val response = MediaRepository.fetchTrending(timeWindow = "week")
-            val filteredResults = response.results.filter { it.mediaType != MediaType.PERSON }
+    private suspend fun discoverActionMovies(): List<Movie>? = try {
+        MediaRepository.discoverMovies(
+            withGenres = "28",
+            sortBy = "vote_average.desc",
+            voteCountGreater = 1000,
+        ).results
+    } catch (_: Exception) {
+        null
+    }
 
-            withContext(Dispatchers.Default) {
-                filteredResults.sortedByDescending {
-                    when (it) {
-                        is Media.Movie -> it.voteAverage
-                        is Media.Tv -> it.voteAverage
-                        else -> null
-                    }
+    private suspend fun fetchTrending(): List<Media>? = try {
+        val response = MediaRepository.fetchTrending(timeWindow = "week")
+        val filteredResults = response.results.filter { it.mediaType != MediaType.PERSON }
+        withContext(Dispatchers.Default) {
+            filteredResults.sortedByDescending {
+                when (it) {
+                    is Media.Movie -> it.voteAverage
+                    is Media.Tv -> it.voteAverage
+                    else -> null
                 }
             }
-        } catch (e: Exception) {
-            null
         }
+    } catch (_: Exception) {
+        null
     }
 }
