@@ -36,7 +36,10 @@ data class ResolvedPluginContent(
     val posterUrl: String? = null,
     val durationMins: Int? = null,
     val ratingText: String? = null,
-    val tags: List<String> = emptyList()
+    val tags: List<String> = emptyList(),
+    val backdropUrl: String? = null,
+    val actors: List<String> = emptyList(),
+    val recommendations: List<Media> = emptyList()
 )
 
 object PluginRepository {
@@ -88,6 +91,22 @@ object PluginRepository {
 
     fun isPluginMedia(mediaId: Int): Boolean = mediaCache.containsKey(mediaId)
     fun getCachedItem(mediaId: Int): PluginMediaItem? = mediaCache[mediaId]
+
+    fun getPopularCachedItems(limit: Int = 18): List<Media> {
+        return mediaCache.values
+            .filter { !it.posterUrl.isNullOrBlank() && it.title.isNotBlank() }
+            .distinctBy { it.id }
+            .take(limit)
+            .map { item ->
+                val isSeries = item.type == TvType.TvSeries || item.type == TvType.Anime ||
+                    item.type == TvType.AsianDrama || item.type == TvType.OVA
+                if (isSeries) {
+                    Media.Tv(item.id, item.title, item.posterUrl, item.posterUrl, "Source: ${item.apiName}", item.year?.toString(), 8.0, emptyList())
+                } else {
+                    Media.Movie(item.id, item.title, item.posterUrl, item.posterUrl, "Source: ${item.apiName}", item.year?.toString(), 8.0, emptyList())
+                }
+            }
+    }
 
     private fun getContext(fallback: Context? = null): Context? {
         if (fallback != null && appContext == null) appContext = fallback.applicationContext
@@ -153,13 +172,7 @@ object PluginRepository {
                                 for (homeList in response.items) {
                                     val mappedMedia = homeList.list
                                         .mapNotNull { sr -> mapSearchResponseToMedia(api, sr) }
-                                        .distinctBy { m ->
-                                            when (m) {
-                                                is Media.Movie -> m.id
-                                                is Media.Tv -> m.id
-                                                is Media.Person -> m.id
-                                            }
-                                        }
+                                        .distinctBy { m -> mediaIdOf(m) }
                                     if (mappedMedia.isNotEmpty()) {
                                         localRows.add(
                                             FeedItem.HorizontalList(
@@ -205,15 +218,26 @@ object PluginRepository {
             }
         }
 
-    suspend fun searchAllPlugins(context: Context, query: String): List<Media> = withContext(Dispatchers.IO) {
+    suspend fun searchAllPlugins(
+        context: Context,
+        query: String,
+        providerName: String? = null
+    ): List<Media> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return@withContext emptyList()
         val ctx = getContext(context) ?: return@withContext emptyList()
-        val apis = PluginManager.getInstance(ctx).getActiveApis()
-        if (apis.isEmpty()) return@withContext emptyList()
+        val allApis = PluginManager.getInstance(ctx).getActiveApis()
+        if (allApis.isEmpty()) return@withContext emptyList()
+
+        val targetApis = if (!providerName.isNullOrBlank()) {
+            allApis.filter { it.name.equals(providerName, ignoreCase = true) }
+        } else {
+            allApis.take(8)
+        }
+        if (targetApis.isEmpty()) return@withContext emptyList()
 
         supervisorScope {
-            apis.take(6).map { api ->
+            targetApis.map { api ->
                 async {
                     try {
                         withTimeoutOrNull(14_000L) { api.search(cleanQuery) }.orEmpty()
@@ -224,13 +248,7 @@ object PluginRepository {
                         emptyList()
                     }
                 }
-            }.awaitAll().flatten().distinctBy {
-                when (it) {
-                    is Media.Movie -> it.id
-                    is Media.Tv -> it.id
-                    is Media.Person -> it.id
-                }
-            }
+            }.awaitAll().flatten().distinctBy { mediaIdOf(it) }
         }
     }
 
@@ -265,27 +283,37 @@ object PluginRepository {
                 val ratingStr = loaded.score?.toFloat(10)?.takeIf { it > 0f }?.let { String.format("%.1f", it) }
                     ?: loaded.rating?.takeIf { it > 0 }?.let { String.format("%.1f", if (it > 100) it / 1000.0 else it.toDouble()) }
                 val bestPoster = api.fixUrlNull(loaded.posterUrl) ?: item.posterUrl
+                val bestBackdrop = api.fixUrlNull(loaded.backgroundPosterUrl) ?: bestPoster
+                val castNames = loaded.actors.orEmpty().map { it.actor.name }.filter { it.isNotBlank() }.distinct()
+                val recs = loaded.recommendations.orEmpty()
+                    .mapNotNull { sr -> mapSearchResponseToMedia(api, sr) }
+                    .distinctBy { mediaIdOf(it) }
 
                 val resolved = when (loaded) {
                     is MovieLoadResponse -> ResolvedPluginContent(
                         loaded.name.ifBlank { item.title }, loaded.plot, loaded.year ?: item.year, false,
-                        loaded.dataUrl.ifBlank { loaded.url }, emptyList(), bestPoster, loaded.duration, ratingStr, loaded.tags.orEmpty()
+                        loaded.dataUrl.ifBlank { loaded.url }, emptyList(), bestPoster, loaded.duration,
+                        ratingStr, loaded.tags.orEmpty(), bestBackdrop, castNames, recs
                     )
                     is LiveStreamLoadResponse -> ResolvedPluginContent(
                         loaded.name.ifBlank { item.title }, loaded.plot, loaded.year ?: item.year, false,
-                        loaded.dataUrl.ifBlank { loaded.url }, emptyList(), bestPoster, loaded.duration, ratingStr, loaded.tags.orEmpty()
+                        loaded.dataUrl.ifBlank { loaded.url }, emptyList(), bestPoster, loaded.duration,
+                        ratingStr, loaded.tags.orEmpty(), bestBackdrop, castNames, recs
                     )
                     is TvSeriesLoadResponse -> ResolvedPluginContent(
                         loaded.name.ifBlank { item.title }, loaded.plot, loaded.year ?: item.year, true,
-                        null, loaded.episodes, bestPoster, loaded.duration, ratingStr, loaded.tags.orEmpty()
+                        null, loaded.episodes, bestPoster, loaded.duration,
+                        ratingStr, loaded.tags.orEmpty(), bestBackdrop, castNames, recs
                     )
                     is AnimeLoadResponse -> ResolvedPluginContent(
                         loaded.name.ifBlank { item.title }, loaded.plot, loaded.year ?: item.year, true,
-                        null, loaded.episodes.values.flatten(), bestPoster, loaded.duration, ratingStr, loaded.tags.orEmpty()
+                        null, loaded.episodes.values.flatten(), bestPoster, loaded.duration,
+                        ratingStr, loaded.tags.orEmpty(), bestBackdrop, castNames, recs
                     )
                     else -> ResolvedPluginContent(
                         loaded.name.ifBlank { item.title }, loaded.plot, loaded.year ?: item.year, false,
-                        loaded.url, emptyList(), bestPoster, loaded.duration, ratingStr, loaded.tags.orEmpty()
+                        loaded.url, emptyList(), bestPoster, loaded.duration,
+                        ratingStr, loaded.tags.orEmpty(), bestBackdrop, castNames, recs
                     )
                 }
                 detailsCache[mediaId] = resolved
@@ -337,6 +365,12 @@ object PluginRepository {
             }
         }
 
+    private fun mediaIdOf(media: Media): Int = when (media) {
+        is Media.Movie -> media.id
+        is Media.Tv -> media.id
+        is Media.Person -> media.id
+    }
+
     private fun findApiByName(context: Context, apiName: String): MainAPI? =
         PluginManager.getInstance(context).getActiveApis().find { it.name.equals(apiName, ignoreCase = true) }
 
@@ -354,7 +388,6 @@ object PluginRepository {
             else -> null
         }
 
-        // Preserve item.url verbatim so fix=false JSON/ID payloads are never corrupted
         mediaCache[pluginMediaId] = PluginMediaItem(
             pluginMediaId, displayTitle, item.url, api.name, fixedPoster, itemType, yearInt
         )
