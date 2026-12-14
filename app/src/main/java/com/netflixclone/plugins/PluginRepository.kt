@@ -8,228 +8,206 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.netflixclone.data.FeedItem
 import com.netflixclone.data_models.Media
 import kotlinx.coroutines.*
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
-data class PluginMediaItem(
-    val id: Int, val title: String, val url: String, val apiName: String,
-    val posterUrl: String?, val type: TvType, val year: Int? = null
-)
-
+data class PluginMediaItem(val id: Int, val title: String, val url: String, val apiName: String, val posterUrl: String?, val type: TvType, val year: Int? = null)
+data class QuickMediaMeta(val title: String, val year: Int?, val isSeries: Boolean, val ratingText: String?, val tags: List<String>, val posterUrl: String?, val backdropUrl: String?)
 data class ResolvedPluginContent(
-    val title: String, val plot: String?, val year: Int?, val isSeries: Boolean,
-    val movieDataUrl: String?, val episodes: List<Episode>, val posterUrl: String? = null,
-    val durationMins: Int? = null, val ratingText: String? = null, val tags: List<String> = emptyList(),
+    val title: String, val plot: String?, val year: Int?, val isSeries: Boolean, val movieDataUrl: String?, val episodes: List<Episode>,
+    val posterUrl: String? = null, val durationMins: Int? = null, val ratingText: String? = null, val tags: List<String> = emptyList(),
     val backdropUrl: String? = null, val actors: List<String> = emptyList(), val recommendations: List<Media> = emptyList()
 )
 
 object PluginRepository {
     private const val CRASH_PREFS = "nightflix_crash_guard"
-    private const val KEY_CRASH = "last_crash"
-    private const val KEY_BLOCKED = "blocked_provider"
+    private const val META_PREFS = "nightflix_quick_meta_v1"
+    private const val HOME_TTL_MS = 10 * 60 * 1000L
 
-    @Volatile private var appContext: Context? = null
+    @Volatile private var appCtx: Context? = null
     @Volatile var lastPluginError: String? = null
-    @Volatile private var lastRequestedProvider: String? = null
+    @Volatile private var lastProv: String? = null
     @Volatile var lastStreamHeaders: Map<String, String> = emptyMap()
     @Volatile var lastSubtitles: List<SubtitleFile> = emptyList()
 
-    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val crashInstalled = AtomicBoolean(false)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val crashDone = AtomicBoolean(false)
     private val mediaCache = ConcurrentHashMap<Int, PluginMediaItem>()
     private val detailsCache = ConcurrentHashMap<Int, ResolvedPluginContent>()
-    private val inFlightDetails = HashMap<Int, Deferred<Result<ResolvedPluginContent>>>()
+    private val homeCache = ConcurrentHashMap<String, Pair<Long, List<FeedItem>>>()
+    private val inFlight = HashMap<Int, Pair<Boolean, Deferred<Result<ResolvedPluginContent>>>>()
 
     fun init(context: Context) {
-        val ctx = context.applicationContext
-        if (appContext == null) appContext = ctx
+        val ctx = context.applicationContext; if (appCtx == null) appCtx = ctx
         if (context is Activity) CommonActivity.init(context)
-        if (crashInstalled.compareAndSet(false, true)) {
+        if (crashDone.compareAndSet(false, true)) {
             val prev = Thread.getDefaultUncaughtExceptionHandler()
-            Thread.setDefaultUncaughtExceptionHandler { thread, t ->
+            Thread.setDefaultUncaughtExceptionHandler { th, t ->
                 runCatching {
-                    val root = t.cause ?: t
-                    val sum = "${root.javaClass.name}: ${root.message}\n" + root.stackTrace.take(6).joinToString("\n") { "at $it" }
-                    ctx.getSharedPreferences(CRASH_PREFS, Context.MODE_PRIVATE).edit()
-                        .putString(KEY_CRASH, sum).putString(KEY_BLOCKED, lastRequestedProvider ?: "__ANY__").commit()
+                    val r = t.cause ?: t; val s = "${r.javaClass.name}: ${r.message}\n" + r.stackTrace.take(6).joinToString("\n") { "at $it" }
+                    ctx.getSharedPreferences(CRASH_PREFS, 0).edit().putString("last_crash", s).putString("blocked_provider", lastProv ?: "__ANY__").commit()
                 }
-                prev?.uncaughtException(thread, t)
+                prev?.uncaughtException(th, t)
             }
         }
     }
 
-    fun clearCrashState(context: Context) {
-        context.applicationContext.getSharedPreferences(CRASH_PREFS, Context.MODE_PRIVATE)
-            .edit().remove(KEY_CRASH).remove(KEY_BLOCKED).apply()
-        lastPluginError = null
+    fun clearCrashState(context: Context) { context.applicationContext.getSharedPreferences(CRASH_PREFS, 0).edit().clear().apply(); lastPluginError = null }
+    fun isPluginMedia(mediaId: Int) = mediaCache.containsKey(mediaId)
+    fun getCachedItem(mediaId: Int) = mediaCache[mediaId]
+    fun getCachedDetails(mediaId: Int) = detailsCache[mediaId]
+
+    fun getQuickMeta(ctx: Context, id: Int): QuickMediaMeta? {
+        detailsCache[id]?.let { return QuickMediaMeta(it.title, it.year, it.isSeries, it.ratingText, it.tags, it.posterUrl, it.backdropUrl) }
+        val raw = ctx.applicationContext.getSharedPreferences(META_PREFS, 0).getString("m_$id", null) ?: return null
+        return runCatching {
+            val o = JSONObject(raw); val a = o.optJSONArray("g") ?: JSONArray()
+            QuickMediaMeta(o.optString("t"), o.optInt("y").takeIf { it > 0 }, o.optBoolean("s"), o.optString("r").ifBlank { null }, List(a.length()) { a.optString(it) }.filter { it.isNotBlank() }, o.optString("p").ifBlank { null }, o.optString("b").ifBlank { null })
+        }.getOrNull()
     }
 
-    fun isPluginMedia(mediaId: Int): Boolean = mediaCache.containsKey(mediaId)
-    fun getCachedItem(mediaId: Int): PluginMediaItem? = mediaCache[mediaId]
+    private fun saveQuickMeta(ctx: Context, id: Int, c: ResolvedPluginContent) {
+        runCatching {
+            val o = JSONObject().put("t", c.title).put("y", c.year ?: 0).put("s", c.isSeries).put("r", c.ratingText.orEmpty()).put("p", c.posterUrl.orEmpty()).put("b", c.backdropUrl.orEmpty()).put("g", JSONArray(c.tags.take(5)))
+            ctx.applicationContext.getSharedPreferences(META_PREFS, 0).edit().putString("m_$id", o.toString()).apply()
+        }
+    }
 
     fun ensureCachedItem(id: Int, title: String, url: String, apiName: String, posterUrl: String?, isSeries: Boolean) {
-        if (id == 0 || url.isBlank() || apiName.isBlank()) return
-        if (!mediaCache.containsKey(id)) {
-            mediaCache[id] = PluginMediaItem(id, title, url, apiName, posterUrl, if (isSeries) TvType.TvSeries else TvType.Movie)
-        }
+        if (id != 0 && url.isNotBlank() && apiName.isNotBlank() && !mediaCache.containsKey(id)) mediaCache[id] = PluginMediaItem(id, title, url, apiName, posterUrl, if (isSeries) TvType.TvSeries else TvType.Movie)
     }
 
-    fun getPopularCachedItems(limit: Int = 18): List<Media> =
-        mediaCache.values.filter { !it.posterUrl.isNullOrBlank() && it.title.isNotBlank() }.distinctBy { it.id }.take(limit).map {
-            val tv = it.type == TvType.TvSeries || it.type == TvType.Anime || it.type == TvType.AsianDrama || it.type == TvType.OVA
-            if (tv) Media.Tv(it.id, it.title, it.posterUrl, it.posterUrl, "Source: ${it.apiName}", it.year?.toString(), 8.0, emptyList())
-            else Media.Movie(it.id, it.title, it.posterUrl, it.posterUrl, "Source: ${it.apiName}", it.year?.toString(), 8.0, emptyList())
-        }
+    fun getPopularCachedItems(limit: Int = 18): List<Media> = mediaCache.values.filter { !it.posterUrl.isNullOrBlank() && it.title.isNotBlank() }.distinctBy { it.id }.take(limit).map(::toMedia)
 
-    private fun getCtx(fb: Context? = null): Context? { if (fb != null && appContext == null) appContext = fb.applicationContext; return appContext }
+    private fun toMedia(it: PluginMediaItem): Media =
+        if (it.type == TvType.TvSeries || it.type == TvType.Anime || it.type == TvType.AsianDrama || it.type == TvType.OVA) Media.Tv(it.id, it.title, it.posterUrl, it.posterUrl, "Source: ${it.apiName}", it.year?.toString(), 8.0, emptyList())
+        else Media.Movie(it.id, it.title, it.posterUrl, it.posterUrl, "Source: ${it.apiName}", it.year?.toString(), 8.0, emptyList())
 
-    suspend fun fetchHomeRows(context: Context? = null, selectedProviderName: String? = null): List<FeedItem> = withContext(Dispatchers.IO) {
+    private fun getCtx(fb: Context? = null): Context? { if (fb != null && appCtx == null) appCtx = fb.applicationContext; return appCtx }
+
+    private suspend fun loadPage(api: MainAPI, p: MainPageData): List<FeedItem.HorizontalList> {
+        val res = withTimeoutOrNull(12_000L) { api.getMainPage(1, MainPageRequest(p.name, p.data, p.horizontalImages)) } ?: return emptyList()
+        return res.items.mapNotNull { hl -> val m = hl.list.mapNotNull { mapItem(api, it) }.distinctBy(::idOf); if (m.isNotEmpty()) FeedItem.HorizontalList(hl.name.ifBlank { p.name.ifBlank { api.name } }, m, hl.isHorizontalImages) else null }
+    }
+
+    suspend fun fetchHomeRows(context: Context? = null, selectedProviderName: String? = null, forceRefresh: Boolean = false): List<FeedItem> = withContext(Dispatchers.IO) {
         val ctx = getCtx(context) ?: return@withContext emptyList()
-        val mgr = PluginManager.getInstance(ctx)
-        val target = selectedProviderName ?: mgr.getSelectedProviderName()
-        val prefs = ctx.getSharedPreferences(CRASH_PREFS, Context.MODE_PRIVATE)
-        val savedCrash = prefs.getString(KEY_CRASH, null)
-        val blocked = prefs.getString(KEY_BLOCKED, null)
-        if (!savedCrash.isNullOrBlank() && (blocked == "__ANY__" || (!blocked.isNullOrBlank() && blocked.equals(target, true)))) {
-            lastPluginError = "Crash caught in ${target ?: "plugin"}:\n$savedCrash"; return@withContext emptyList()
-        }
+        val mgr = PluginManager.getInstance(ctx); val target = selectedProviderName ?: mgr.getSelectedProviderName()
+        val key = (target ?: "__default__").lowercase()
+        if (!forceRefresh) homeCache[key]?.let { (ts, list) -> if (System.currentTimeMillis() - ts < HOME_TTL_MS && list.isNotEmpty()) { lastPluginError = null; return@withContext list } }
 
-        lastRequestedProvider = target
-        val allApis = try { mgr.getActiveApis() } catch (t: Throwable) { lastPluginError = "Init error: ${t.message}"; return@withContext emptyList() }
-        if (allApis.isEmpty()) { lastPluginError = null; return@withContext emptyList() }
-        val apis = if (!target.isNullOrBlank()) allApis.filter { it.name.equals(target, true) }.ifEmpty { listOf(allApis.first()) } else allApis.take(2)
+        val prefs = ctx.getSharedPreferences(CRASH_PREFS, 0)
+        val crash = prefs.getString("last_crash", null); val blk = prefs.getString("blocked_provider", null)
+        if (!crash.isNullOrBlank() && (blk == "__ANY__" || (!blk.isNullOrBlank() && blk.equals(target, true)))) { lastPluginError = "Crash in ${target ?: "plugin"}:\n$crash"; return@withContext emptyList() }
+
+        lastProv = target
+        val all = try { mgr.getActiveApis() } catch (t: Throwable) { lastPluginError = "Init: ${t.message}"; return@withContext emptyList() }
+        if (all.isEmpty()) { lastPluginError = null; return@withContext emptyList() }
+        val apis = if (!target.isNullOrBlank()) all.filter { it.name.equals(target, true) }.ifEmpty { listOf(all.first()) } else all.take(2)
 
         val errs = mutableListOf<String>()
         val rows = supervisorScope {
             apis.map { api ->
                 async {
-                    val local = mutableListOf<FeedItem.HorizontalList>()
                     try {
-                        val pages = if (api.mainPage.isNotEmpty()) api.mainPage.take(6) else if (api.hasMainPage) listOf(MainPageData(api.name, api.mainUrl)) else emptyList()
-                        for (p in pages) {
-                            val res = withTimeoutOrNull(18_000L) { api.getMainPage(1, MainPageRequest(p.name, p.data, p.horizontalImages)) } ?: continue
-                            for (hl in res.items) {
-                                val mapped = hl.list.mapNotNull { mapItem(api, it) }.distinctBy { mediaIdOf(it) }
-                                if (mapped.isNotEmpty()) local.add(FeedItem.HorizontalList(hl.name.ifBlank { p.name.ifBlank { api.name } }, mapped, hl.isHorizontalImages))
-                            }
-                        }
-                    } catch (t: Throwable) { synchronized(errs) { errs.add("${api.name}: ${(t.cause ?: t).message}") } }
-                    local
+                        val pages = if (api.mainPage.isNotEmpty()) api.mainPage.take(4) else if (api.hasMainPage) listOf(MainPageData(api.name, api.mainUrl)) else emptyList()
+                        if (pages.isEmpty()) emptyList() else loadPage(api, pages.first()) + pages.drop(1).map { p -> async { loadPage(api, p) } }.awaitAll().flatten()
+                    } catch (t: Throwable) { synchronized(errs) { errs.add("${api.name}: ${(t.cause ?: t).message}") }; emptyList() }
                 }
             }.awaitAll().flatten()
         }
 
         if (rows.isEmpty()) { lastPluginError = errs.firstOrNull() ?: "${apis.firstOrNull()?.name ?: "Plugin"} returned 0 items"; return@withContext emptyList() }
-        lastPluginError = null; prefs.edit().remove(KEY_CRASH).remove(KEY_BLOCKED).apply()
-        val hero = rows.flatMap { it.data }.firstOrNull {
-            when (it) { is Media.Movie -> !it.posterPath.isNullOrBlank(); is Media.Tv -> !it.posterPath.isNullOrBlank(); else -> false }
-        } ?: rows.first().data.firstOrNull()
-        buildList { if (hero != null) add(FeedItem.Header(hero)); addAll(rows) }
+        lastPluginError = null; prefs.edit().clear().apply()
+        val hero = rows.flatMap { it.data }.firstOrNull { when (it) { is Media.Movie -> !it.posterPath.isNullOrBlank(); is Media.Tv -> !it.posterPath.isNullOrBlank(); else -> false } } ?: rows.first().data.firstOrNull()
+        val res = buildList { if (hero != null) add(FeedItem.Header(hero)); addAll(rows) }
+        homeCache[key] = System.currentTimeMillis() to res
+        hero?.let { h -> val hid = idOf(h); if (hid != 0 && !detailsCache.containsKey(hid)) scope.launch { loadMediaDetails(ctx, hid, false) } }
+        res
     }
 
     suspend fun searchAllPlugins(context: Context, query: String, providerName: String? = null): List<Media> = withContext(Dispatchers.IO) {
         val q = query.trim(); if (q.isBlank()) return@withContext emptyList()
         val ctx = getCtx(context) ?: return@withContext emptyList()
-        val allApis = PluginManager.getInstance(ctx).getActiveApis()
-        val apis = if (!providerName.isNullOrBlank()) allApis.filter { it.name.equals(providerName, true) } else allApis.take(8)
-        if (apis.isEmpty()) return@withContext emptyList()
-        supervisorScope {
-            apis.map { api ->
-                async {
-                    try { withTimeoutOrNull(14_000L) { api.search(q) }.orEmpty().mapNotNull { mapItem(api, it) } }
-                    catch (t: Throwable) { lastPluginError = "${api.name} search: ${(t.cause ?: t).message}"; emptyList() }
-                }
-            }.awaitAll().flatten().distinctBy { mediaIdOf(it) }
-        }
+        val all = PluginManager.getInstance(ctx).getActiveApis()
+        val apis = if (!providerName.isNullOrBlank()) all.filter { it.name.equals(providerName, true) } else all.take(8)
+        supervisorScope { apis.map { api -> async { try { withTimeoutOrNull(12_000L) { api.search(q) }.orEmpty().mapNotNull { mapItem(api, it) } } catch (t: Throwable) { lastPluginError = "${api.name}: ${(t.cause ?: t).message}"; emptyList() } } }.awaitAll().flatten().distinctBy(::idOf) }
     }
 
-    suspend fun loadMediaDetails(context: Context, mediaId: Int): Result<ResolvedPluginContent> {
+    suspend fun loadMediaDetails(context: Context, mediaId: Int, priority: Boolean = true): Result<ResolvedPluginContent> {
         detailsCache[mediaId]?.let { return Result.success(it) }
-        val appCtx = context.applicationContext
-        val job = synchronized(inFlightDetails) {
-            val cur = inFlightDetails[mediaId]
-            if (cur != null && cur.isActive) cur
-            else repoScope.async { fetchWithRetry(appCtx, mediaId) }.also { d ->
-                inFlightDetails[mediaId] = d
-                d.invokeOnCompletion { synchronized(inFlightDetails) { if (inFlightDetails[mediaId] === d) inFlightDetails.remove(mediaId) } }
+        val app = context.applicationContext
+        val job = synchronized(inFlight) {
+            if (priority) inFlight.entries.filter { it.key != mediaId && !it.value.first }.forEach { it.value.second.cancel() }
+            val cur = inFlight[mediaId]
+            if (cur != null && cur.second.isActive) { if (priority && !cur.first) inFlight[mediaId] = true to cur.second; cur.second }
+            else scope.async { fetchRetry(app, mediaId, priority) }.also { d ->
+                inFlight[mediaId] = priority to d
+                d.invokeOnCompletion { synchronized(inFlight) { if (inFlight[mediaId]?.second === d) inFlight.remove(mediaId) } }
             }
         }
         return job.await()
     }
 
-    private suspend fun fetchWithRetry(ctx: Context, mediaId: Int): Result<ResolvedPluginContent> {
-        val item = mediaCache[mediaId] ?: return Result.failure(IllegalStateException("Plugin item not found"))
-        val api = findApi(ctx, item.apiName) ?: return Result.failure(IllegalStateException("Plugin ${item.apiName} is disabled"))
-        val timeouts = longArrayOf(16_000L, 24_000L)
-        var lastErr = "Timed out loading details from ${item.apiName}"
+    private suspend fun fetchRetry(ctx: Context, id: Int, prio: Boolean): Result<ResolvedPluginContent> {
+        val item = mediaCache[id] ?: return Result.failure(IllegalStateException("Item not found"))
+        val api = findApi(ctx, item.apiName) ?: return Result.failure(IllegalStateException("${item.apiName} disabled"))
+        val timeouts = if (prio) longArrayOf(8_000L, 14_000L) else longArrayOf(10_000L)
+        var err = "Timed out loading ${item.apiName}"
         for (i in timeouts.indices) {
             try {
-                var timedOut = true
-                val loaded: LoadResponse? = withTimeoutOrNull(timeouts[i]) {
-                    val first = api.load(item.url)
-                    val res = first ?: if (!item.url.startsWith("http", true) && !item.url.trimStart().startsWith("{") && !item.url.trimStart().startsWith("[")) api.load(api.fixUrl(item.url)) else null
-                    timedOut = false; res
+                var to = true
+                val loaded = withTimeoutOrNull(timeouts[i]) {
+                    val r = api.load(item.url) ?: if (!item.url.startsWith("http", true) && !item.url.trimStart().startsWith("{") && !item.url.trimStart().startsWith("[")) api.load(api.fixUrl(item.url)) else null
+                    to = false; r
                 }
-                if (loaded != null) return Result.success(buildResolved(api, item, loaded).also { detailsCache[mediaId] = it })
-                lastErr = if (timedOut) "Timed out loading details from ${item.apiName}" else "${item.apiName} returned empty details"
+                if (loaded != null) { val c = buildResolved(api, item, loaded); detailsCache[id] = c; saveQuickMeta(ctx, id, c); return Result.success(c) }
+                err = if (to) "Timed out loading ${item.apiName}" else "${item.apiName} returned empty"
             } catch (ce: CancellationException) { throw ce }
-            catch (t: Throwable) { lastErr = "${(t.cause ?: t).javaClass.simpleName}: ${(t.cause ?: t).message}" }
-            if (i < timeouts.lastIndex) delay(600L)
+            catch (t: Throwable) { err = "${(t.cause ?: t).javaClass.simpleName}: ${(t.cause ?: t).message}" }
+            if (i < timeouts.lastIndex) delay(250L)
         }
-        return Result.failure(IllegalStateException(lastErr))
+        return Result.failure(IllegalStateException(err))
     }
 
-    private fun buildResolved(api: MainAPI, item: PluginMediaItem, loaded: LoadResponse): ResolvedPluginContent {
-        val rate = loaded.score?.toFloat(10)?.takeIf { it > 0f }?.let { String.format("%.1f", it) }
-            ?: loaded.rating?.takeIf { it > 0 }?.let { String.format("%.1f", if (it > 100) it / 1000.0 else it.toDouble()) }
-        val poster = api.fixUrlNull(loaded.posterUrl) ?: item.posterUrl
-        val bg = api.fixUrlNull(loaded.backgroundPosterUrl) ?: poster
-        val cast = loaded.actors.orEmpty().map { it.actor.name }.filter { it.isNotBlank() }.distinct()
-        val recs = loaded.recommendations.orEmpty().mapNotNull { mapItem(api, it) }.distinctBy { mediaIdOf(it) }
-        val t = loaded.name.ifBlank { item.title }; val yr = loaded.year ?: item.year; val tags = loaded.tags.orEmpty()
-        return when (loaded) {
-            is MovieLoadResponse -> ResolvedPluginContent(t, loaded.plot, yr, false, loaded.dataUrl.ifBlank { loaded.url }, emptyList(), poster, loaded.duration, rate, tags, bg, cast, recs)
-            is LiveStreamLoadResponse -> ResolvedPluginContent(t, loaded.plot, yr, false, loaded.dataUrl.ifBlank { loaded.url }, emptyList(), poster, loaded.duration, rate, tags, bg, cast, recs)
-            is TvSeriesLoadResponse -> ResolvedPluginContent(t, loaded.plot, yr, true, null, loaded.episodes, poster, loaded.duration, rate, tags, bg, cast, recs)
-            is AnimeLoadResponse -> ResolvedPluginContent(t, loaded.plot, yr, true, null, loaded.episodes.values.flatten(), poster, loaded.duration, rate, tags, bg, cast, recs)
-            else -> ResolvedPluginContent(t, loaded.plot, yr, false, loaded.url, emptyList(), poster, loaded.duration, rate, tags, bg, cast, recs)
-        }
+    private fun buildResolved(api: MainAPI, item: PluginMediaItem, l: LoadResponse): ResolvedPluginContent {
+        val rate = l.score?.toFloat(10)?.takeIf { it > 0f }?.let { String.format("%.1f", it) } ?: l.rating?.takeIf { it > 0 }?.let { String.format("%.1f", if (it > 100) it / 1000.0 else it.toDouble()) }
+        val p = api.fixUrlNull(l.posterUrl) ?: item.posterUrl; val bg = api.fixUrlNull(l.backgroundPosterUrl) ?: p
+        val cast = l.actors.orEmpty().map { it.actor.name }.filter { it.isNotBlank() }.distinct()
+        val recs = l.recommendations.orEmpty().mapNotNull { mapItem(api, it) }.distinctBy(::idOf)
+        val isTv = l is TvSeriesLoadResponse || l is AnimeLoadResponse
+        val movUrl = when (l) { is MovieLoadResponse -> l.dataUrl.ifBlank { l.url }; is LiveStreamLoadResponse -> l.dataUrl.ifBlank { l.url }; else -> if (isTv) null else l.url }
+        val eps = when (l) { is TvSeriesLoadResponse -> l.episodes; is AnimeLoadResponse -> l.episodes.values.flatten(); else -> emptyList() }
+        return ResolvedPluginContent(l.name.ifBlank { item.title }, l.plot, l.year ?: item.year, isTv, movUrl, eps, p, l.duration, rate, l.tags.orEmpty(), bg, cast, recs)
     }
 
     suspend fun extractPlayableLinks(context: Context, mediaId: Int, dataUrl: String): Result<List<ExtractorLink>> = withContext(Dispatchers.IO) {
         try {
-            val item = mediaCache[mediaId] ?: return@withContext Result.failure(IllegalStateException("Plugin item not found"))
-            val api = findApi(context, item.apiName) ?: return@withContext Result.failure(IllegalStateException("Plugin ${item.apiName} is disabled"))
-            val collected = mutableListOf<ExtractorLink>(); val subs = mutableListOf<SubtitleFile>()
-            withTimeoutOrNull(22_000L) {
-                api.loadLinks(dataUrl, false, { s -> synchronized(subs) { subs.add(s) } }, { l -> synchronized(collected) { collected.add(l) } })
-            }
+            val item = mediaCache[mediaId] ?: return@withContext Result.failure(IllegalStateException("Item not found"))
+            val api = findApi(context, item.apiName) ?: return@withContext Result.failure(IllegalStateException("${item.apiName} disabled"))
+            val links = mutableListOf<ExtractorLink>(); val subs = mutableListOf<SubtitleFile>()
+            withTimeoutOrNull(18_000L) { api.loadLinks(dataUrl, false, { s -> synchronized(subs) { subs.add(s) } }, { l -> synchronized(links) { links.add(l) } }) }
             lastSubtitles = subs.distinctBy { it.url }
-            if (collected.isEmpty() && (dataUrl.contains(".m3u8", true) || dataUrl.contains(".mp4", true))) {
-                collected.add(ExtractorLink(api.name, "Direct Stream", dataUrl, isM3u8 = dataUrl.contains(".m3u8", true)))
-            }
-            val playable = collected.filter { it.url.startsWith("http", true) && it.type != ExtractorLinkType.TORRENT && it.type != ExtractorLinkType.MAGNET && !it.url.endsWith(".torrent", true) }
-                .distinctBy { it.url }.sortedByDescending { it.quality }
-            if (playable.isEmpty()) return@withContext Result.failure(IllegalStateException("No playable stream found"))
-            val first = playable.first()
-            lastStreamHeaders = buildMap { putAll(first.headers); if (first.referer.isNotBlank() && !containsKey("Referer")) put("Referer", first.referer) }
-            Result.success(playable)
+            if (links.isEmpty() && (dataUrl.contains(".m3u8", true) || dataUrl.contains(".mp4", true))) links.add(ExtractorLink(api.name, "Direct", dataUrl, isM3u8 = dataUrl.contains(".m3u8", true)))
+            val ok = links.filter { it.url.startsWith("http", true) && it.type != ExtractorLinkType.TORRENT && it.type != ExtractorLinkType.MAGNET && !it.url.endsWith(".torrent", true) }.distinctBy { it.url }.sortedByDescending { it.quality }
+            if (ok.isEmpty()) return@withContext Result.failure(IllegalStateException("No stream found"))
+            val f = ok.first(); lastStreamHeaders = buildMap { putAll(f.headers); if (f.referer.isNotBlank() && !containsKey("Referer")) put("Referer", f.referer) }
+            Result.success(ok)
         } catch (t: Throwable) { Result.failure(IllegalStateException("${(t.cause ?: t).javaClass.simpleName}: ${(t.cause ?: t).message}")) }
     }
 
-    private fun mediaIdOf(m: Media): Int = when (m) { is Media.Movie -> m.id; is Media.Tv -> m.id; is Media.Person -> m.id }
+    private fun idOf(m: Media): Int = when (m) { is Media.Movie -> m.id; is Media.Tv -> m.id; is Media.Person -> m.id }
     private fun findApi(ctx: Context, name: String): MainAPI? = PluginManager.getInstance(ctx).getActiveApis().find { it.name.equals(name, true) }
 
     private fun mapItem(api: MainAPI, item: SearchResponse): Media? {
         if (item.url.isBlank()) return null
-        val t = item.name.ifBlank { api.name }
-        val h = "${api.name}_${item.url}".hashCode()
+        val t = item.name.ifBlank { api.name }; val h = "${api.name}_${item.url}".hashCode()
         val id = if (h == 0) -1 else if (h > 0) -h else h
         val p = api.fixUrlNull(item.posterUrl); val type = item.type ?: TvType.Movie
         val yr = when (item) { is MovieSearchResponse -> item.year; is TvSeriesSearchResponse -> item.year; is AnimeSearchResponse -> item.year; else -> null }
-        mediaCache[id] = PluginMediaItem(id, t, item.url, api.name, p, type, yr)
-        val tv = type == TvType.TvSeries || type == TvType.Anime || type == TvType.AsianDrama || type == TvType.OVA
-        return if (tv) Media.Tv(id, t, p, p, "Source: ${api.name}", yr?.toString(), 8.0, emptyList())
-        else Media.Movie(id, t, p, p, "Source: ${api.name}", yr?.toString(), 8.0, emptyList())
+        return toMedia(PluginMediaItem(id, t, item.url, api.name, p, type, yr).also { mediaCache[id] = it })
     }
 }
+
