@@ -42,8 +42,11 @@ fun newHomePageResponse(list: HomePageList, hasNext: Boolean? = null): HomePageR
 fun newHomePageResponse(list: List<HomePageList>, hasNext: Boolean? = null): HomePageResponse =
     HomePageResponse(list, hasNext ?: list.any { it.list.isNotEmpty() })
 
-fun newSubtitleFile(lang: String, url: String, initializer: SubtitleFile.() -> Unit = {}): SubtitleFile =
-    SubtitleFile(lang = lang, url = url).apply(initializer)
+suspend fun newSubtitleFile(
+    lang: String,
+    url: String,
+    initializer: suspend SubtitleFile.() -> Unit = {}
+): SubtitleFile = SubtitleFile(lang = lang, url = url).apply { initializer() }
 
 fun getQualityFromString(string: String?): SearchQuality {
     val clean = string?.replace(" ", "")?.lowercase().orEmpty()
@@ -137,6 +140,16 @@ fun MainAPI.newLiveSearchResponse(
     name = name, url = if (fix) fixUrl(url) else url, apiName = this.name, type = type
 ).apply(initializer)
 
+suspend fun MainAPI.newMovieLoadResponse(
+    name: String,
+    url: String,
+    type: TvType,
+    dataUrl: String,
+    initializer: suspend MovieLoadResponse.() -> Unit = {}
+): MovieLoadResponse = MovieLoadResponse(
+    name = name, url = fixUrl(url), apiName = this.name, type = type, dataUrl = dataUrl
+).apply { initializer() }
+
 suspend fun <T> MainAPI.newMovieLoadResponse(
     name: String,
     url: String,
@@ -172,6 +185,15 @@ suspend fun MainAPI.newAnimeLoadResponse(
     }
 }
 
+suspend fun MainAPI.newLiveStreamLoadResponse(
+    name: String,
+    url: String,
+    dataUrl: String,
+    initializer: suspend LiveStreamLoadResponse.() -> Unit = {}
+): LiveStreamLoadResponse = LiveStreamLoadResponse(
+    name = name, url = fixUrl(url), apiName = this.name, dataUrl = dataUrl
+).apply { initializer() }
+
 suspend fun <T> MainAPI.newLiveStreamLoadResponse(
     name: String,
     url: String,
@@ -181,8 +203,14 @@ suspend fun <T> MainAPI.newLiveStreamLoadResponse(
     name = name, url = fixUrl(url), apiName = this.name, dataUrl = serializePluginData(dataUrl)
 ).apply { initializer() }
 
+fun MainAPI.newEpisode(data: String, initializer: Episode.() -> Unit = {}): Episode =
+    Episode(data = data).apply(initializer)
+
 fun <T> MainAPI.newEpisode(data: T, initializer: Episode.() -> Unit = {}): Episode =
     Episode(data = serializePluginData(data)).apply(initializer)
+
+fun newEpisode(data: String, initializer: Episode.() -> Unit = {}): Episode =
+    Episode(data = data).apply(initializer)
 
 fun <T> newEpisode(data: T, initializer: Episode.() -> Unit = {}): Episode =
     Episode(data = serializePluginData(data)).apply(initializer)
