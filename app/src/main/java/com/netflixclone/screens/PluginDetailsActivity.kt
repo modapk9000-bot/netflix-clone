@@ -66,13 +66,13 @@ class PluginDetailsActivity : AppCompatActivity() {
                         fallbackTitle = fallbackTitle,
                         fallbackPoster = fallbackPoster,
                         onBack = { finish() },
-                        onOpenRecommendation = { recMedia ->
-                            val (recId, recTitle, recPoster) = when (recMedia) {
-                                is Media.Movie -> Triple(recMedia.id, recMedia.title, recMedia.posterPath)
-                                is Media.Tv -> Triple(recMedia.id, recMedia.name, recMedia.posterPath)
-                                is Media.Person -> Triple(recMedia.id, recMedia.name, recMedia.profilePath)
+                        onOpenRecommendation = { rec ->
+                            val (id, t, p) = when (rec) {
+                                is Media.Movie -> Triple(rec.id, rec.title, rec.posterPath)
+                                is Media.Tv -> Triple(rec.id, rec.name, rec.posterPath)
+                                is Media.Person -> Triple(rec.id, rec.name, rec.profilePath)
                             }
-                            start(this@PluginDetailsActivity, recId, recTitle, recPoster)
+                            start(this@PluginDetailsActivity, id, t, p)
                         }
                     )
                 }
@@ -120,11 +120,9 @@ private fun PluginDetailsScreen(
     LaunchedEffect(mediaId) {
         isLoading = true
         errorMessage = null
-        val res = PluginRepository.loadMediaDetails(context, mediaId)
-        res.onSuccess { resolved ->
+        PluginRepository.loadMediaDetails(context, mediaId).onSuccess { resolved ->
             content = resolved
-            val firstSeason = resolved.episodes.map { it.season ?: 1 }.minOrNull() ?: 1
-            selectedSeason = firstSeason
+            selectedSeason = resolved.episodes.map { it.season ?: 1 }.minOrNull() ?: 1
             selectedTab = if (resolved.isSeries && resolved.episodes.isNotEmpty()) 0 else 1
         }.onFailure { err ->
             errorMessage = err.message ?: "Failed to load details"
@@ -135,9 +133,7 @@ private fun PluginDetailsScreen(
     fun playLink(link: ExtractorLink, title: String) {
         PluginRepository.lastStreamHeaders = buildMap {
             putAll(link.headers)
-            if (link.referer.isNotBlank() && !containsKey("Referer")) {
-                put("Referer", link.referer)
-            }
+            if (link.referer.isNotBlank() && !containsKey("Referer")) put("Referer", link.referer)
         }
         PlayerActivity.start(context, title = title, streamUrl = link.url)
     }
@@ -172,259 +168,177 @@ private fun PluginDetailsScreen(
     val isSeries = content?.isSeries == true
     val episodes = content?.episodes.orEmpty()
     val seasons = remember(episodes) { episodes.map { it.season ?: 1 }.distinct().sorted() }
-    val seasonEpisodes = remember(episodes, selectedSeason) {
-        episodes.filter { (it.season ?: 1) == selectedSeason }
-    }
+    val seasonEpisodes = remember(episodes, selectedSeason) { episodes.filter { (it.season ?: 1) == selectedSeason } }
     val recommendations = content?.recommendations.orEmpty()
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-    ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 36.dp)
-        ) {
+    fun primaryTarget(): Pair<String?, String> {
+        return if (isSeries && seasonEpisodes.isNotEmpty()) {
+            val first = seasonEpisodes.first()
+            first.data to "$displayTitle - S$selectedSeason E${first.episode ?: 1}"
+        } else {
+            content?.movieDataUrl to displayTitle
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 36.dp)) {
             item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .background(Color(0xFF141418))
-                ) {
-                    AsyncImage(
-                        model = heroImage,
-                        contentDescription = displayTitle,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-
+                Box(modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF141418))) {
+                    AsyncImage(model = heroImage, contentDescription = displayTitle, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x88000000), Color.Transparent, Color(0xCC000000), Color.Black))))
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color(0x88000000),
-                                        Color.Transparent,
-                                        Color(0xCC000000),
-                                        Color.Black
-                                    )
-                                )
-                            )
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(14.dp)
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xAA101014))
-                            .clickable { onBack() },
+                        modifier = Modifier.align(Alignment.TopStart).padding(14.dp).size(38.dp).clip(CircleShape).background(Color(0xAA101014)).clickable { onBack() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        Icon(Icons.Default.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(22.dp))
                     }
-
                     if (!isLoading && content != null) {
                         Box(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(58.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xBB000000))
+                            modifier = Modifier.align(Alignment.Center).size(58.dp).clip(CircleShape).background(Color(0xBB000000))
                                 .border(1.5.dp, Color.White.copy(alpha = 0.8f), CircleShape)
-                                .clickable {
-                                    val target = if (isSeries) seasonEpisodes.firstOrNull()?.data else content?.movieDataUrl
-                                    val label = if (isSeries && seasonEpisodes.isNotEmpty()) {
-                                        "$displayTitle - S$selectedSeason E${seasonEpisodes.first().episode ?: 1}"
-                                    } else displayTitle
-                                    triggerStream(target, label, pickServer = false)
-                                },
+                                .clickable { val (u, t) = primaryTarget(); triggerStream(u, t, false) },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = "Play",
-                                tint = Color.White,
-                                modifier = Modifier.size(34.dp)
-                            )
+                            Icon(Icons.Default.PlayArrow, "Play", tint = Color.White, modifier = Modifier.size(34.dp))
                         }
                     }
                 }
             }
 
             item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "N",
-                            color = Color(0xFFE50914),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Black
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (isSeries) "SERIES" else "FILM",
-                            color = Color(0xFFB8B8C2),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.sp
-                        )
+                        Text("N", color = Color(0xFFE50914), fontSize = 14.sp, fontWeight = FontWeight.Black)
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isSeries) "SERIES" else "FILM", color = Color(0xFFB8B8C2), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                         if (!cachedItem?.apiName.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(Modifier.width(8.dp))
                             Text(
-                                text = cachedItem?.apiName.orEmpty(),
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color(0xFF23232B))
-                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                cachedItem?.apiName.orEmpty(), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xFF23232B)).padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Text(
-                        text = displayTitle,
-                        color = Color.White,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        content?.year?.let { yr ->
-                            Text(text = yr.toString(), color = Color(0xFFB8B8C2), fontSize = 13.sp)
-                        }
-                        Text(
-                            text = "HD",
-                            color = Color(0xFFE0E0E6),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .border(1.dp, Color(0xFF6A6A74), RoundedCornerShape(3.dp))
-                                .padding(horizontal = 5.dp, vertical = 1.dp)
-                        )
-                        content?.ratingText?.let { r ->
-                            Text(
-                                text = "★ $r",
-                                color = Color(0xFF46D369),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        content?.durationMins?.takeIf { it > 0 }?.let { mins ->
-                            val label = if (mins >= 60) "${mins / 60}h ${mins % 60}m" else "${mins}m"
-                            Text(text = label, color = Color(0xFFB8B8C2), fontSize = 13.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text(displayTitle, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        content?.year?.let { Text(it.toString(), color = Color(0xFFB8B8C2), fontSize = 13.sp) }
+                        Text("HD", color = Color(0xFFE0E0E6), fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.border(1.dp, Color(0xFF6A6A74), RoundedCornerShape(3.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+                        content?.ratingText?.let { Text("★ $it", color = Color(0xFF46D369), fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+                        content?.durationMins?.takeIf { it > 0 }?.let { m ->
+                            Text(if (m >= 60) "${m / 60}h ${m % 60}m" else "${m}m", color = Color(0xFFB8B8C2), fontSize = 13.sp)
                         }
                         if (isSeries && seasons.isNotEmpty()) {
-                            Text(
-                                text = if (seasons.size > 1) "${seasons.size} Seasons" else "${episodes.size} Episodes",
-                                color = Color(0xFFB8B8C2),
-                                fontSize = 13.sp
-                            )
+                            Text(if (seasons.size > 1) "${seasons.size} Seasons" else "${episodes.size} Episodes", color = Color(0xFFB8B8C2), fontSize = 13.sp)
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(Modifier.height(16.dp))
 
                     if (isLoading) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 24.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularProgressIndicator(
-                                color = Color(0xFFE50914),
-                                strokeWidth = 2.5.dp,
-                                modifier = Modifier.size(26.dp)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
+                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.5.dp, modifier = Modifier.size(26.dp))
+                            Spacer(Modifier.width(12.dp))
                             Text("Loading details...", color = Color(0xFFB8B8C2), fontSize = 14.sp)
                         }
                     } else if (errorMessage != null) {
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            color = Color(0xFFFF6B6B),
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(vertical = 12.dp)
-                        )
+                        Text(errorMessage.orEmpty(), color = Color(0xFFFF6B6B), fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
                     } else {
-                        // Primary Netflix White Play Button
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(46.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color.White)
-                                .clickable(enabled = !isExtracting) {
-                                    val target = if (isSeries) seasonEpisodes.firstOrNull()?.data else content?.movieDataUrl
-                                    val label = if (isSeries && seasonEpisodes.isNotEmpty()) {
-                                        "$displayTitle - S$selectedSeason E${seasonEpisodes.first().episode ?: 1}"
-                                    } else displayTitle
-                                    triggerStream(target, label, pickServer = false)
-                                },
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(6.dp)).background(Color.White)
+                                .clickable(enabled = !isExtracting) { val (u, t) = primaryTarget(); triggerStream(u, t, false) },
+                            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (isExtracting) {
-                                CircularProgressIndicator(
-                                    color = Color.Black,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
+                                CircularProgressIndicator(color = Color.Black, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
                                 Text("Extracting Stream...", color = Color.Black, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             } else {
                                 Icon(Icons.Default.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(24.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (isSeries) "Play S$selectedSeason E${seasonEpisodes.firstOrNull()?.episode ?: 1}" else "Play",
-                                    color = Color.Black,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Spacer(Modifier.width(6.dp))
+                                val playLabel = if (isSeries) "Play S$selectedSeason E${seasonEpisodes.firstOrNull()?.episode ?: 1}" else "Play"
+                                Text(playLabel, color = Color.Black, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             }
                         }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // Secondary Netflix Dark Server/Quality Button
+                        Spacer(Modifier.height(10.dp))
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(44.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xFF26262E))
-                                .clickable(enabled = !isExtracting) {
-                                    val target = if (isSeries) seasonEpisodes.firstOrNull()?.data else content?.movieDataUrl
-                                    val label = if (isSeries && seasonEpisodes.isNotEmpty()) {
-                                        "$displayTitle - S$selectedSeason E${seasonEpisodes.first().episode ?: 1}"
-                                    } else displayTitle
-                                    triggerStream(target, label, pickServer = true)
-                                },
-                            horizontalArrangement = Arrangement.Center,
-               
+                            modifier = Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF26262E))
+                                .clickable(enabled = !isExtracting) { val (u, t) = primaryTarget(); triggerStream(u, t, true) },
+                            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Menu, null, tint = Color.White, modifier = Modifier.size(19.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Select Server / Quality", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        val tags = content?.tags.orEmpty().take(5)
+                        if (tags.isNotEmpty()) {
+                            Text(tags.joinToString("  •  "), color = Color(0xFFDADAE0), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        content?.plot?.takeIf { it.isNotBlank() }?.let {
+                            Text(it, color = Color(0xFFE6E6EC), fontSize = 13.5.sp, lineHeight = 20.sp)
+                            Spacer(Modifier.height(10.dp))
+                        }
+                        val cast = content?.actors.orEmpty().take(6)
+                        if (cast.isNotEmpty()) {
+                            Text("Starring: ${cast.joinToString(", ")}", color = Color(0xFF9A9AA6), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(12.dp))
+                        }
+                    }
+                }
+            }
+
+            if (!isLoading && content != null && (episodes.isNotEmpty() || recommendations.isNotEmpty())) {
+                item {
+                    Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF24242C)))
+                        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                            if (episodes.isNotEmpty()) NetflixTabButton("Episodes", selectedTab == 0) { selectedTab = 0 }
+                            if (recommendations.isNotEmpty()) NetflixTabButton("More Like This", selectedTab == 1) { selectedTab = 1 }
+                        }
+                    }
+                }
+
+                if (selectedTab == 0 && episodes.isNotEmpty()) {
+                    if (seasons.size > 1) {
+                        item {
+                            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                Row(
+                                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFF26262E))
+                                        .clickable { seasonMenuExpanded = true }.padding(horizontal = 14.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Season $selectedSeason", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    Spacer(Modifier.width(6.dp))
+                                    Icon(Icons.Default.KeyboardArrowDown, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
+                                DropdownMenu(expanded = seasonMenuExpanded, onDismissRequest = { seasonMenuExpanded = false }, modifier = Modifier.background(Color(0xFF1E1E26))) {
+                                    seasons.forEach { s ->
+                                        DropdownMenuItem(onClick = { selectedSeason = s; seasonMenuExpanded = false }) {
+                                            Text("Season $s", color = if (s == selectedSeason) Color(0xFFE50914) else Color.White, fontWeight = if (s == selectedSeason) FontWeight.Bold else FontWeight.Normal)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    itemsIndexed(seasonEpisodes) { idx, ep ->
+                        val epNum = ep.episode ?: (idx + 1)
+                        val epTitle = "$displayTitle - S$selectedSeason E$epNum"
+                        NetflixEpisodeRow(idx, ep, heroImage, { triggerStream(ep.data, epTitle, false) }, { triggerStream(ep.data, epTitle, true) })
+                    }
+                } else if (recommendations.isNotEmpty()) {
+                    itemsIndexed(recommendations.chunked(3)) { _, rowItems ->
+                        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            rowItems.forEach { rec ->
+                                val poster = when (rec) {
+                                    is Media.Movie -> rec.posterPath
+                                    is Media.Tv -> rec.posterPath
+                                    is Media.Person -> rec.profilePath
+                                }
+                                Box(modifier = Modifier.weight(1f).aspectRatio(0.68f).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1A1A22)).clickable { onOpenRecommendation(rec) }) {
+                                    AsyncImage(model = poster, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                }
+           
