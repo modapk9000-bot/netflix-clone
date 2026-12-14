@@ -9,7 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
@@ -93,8 +93,6 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
         feedViewModel.fetchData(currentSelection)
     }
 
-    LaunchedEffect(Unit) { syncAndFetch() }
-
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) syncAndFetch()
@@ -128,21 +126,19 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
             ) {
                 val itemsList = feedList.data
                 if (itemsList != null) {
-                    items(
+                    itemsIndexed(
                         items = itemsList,
-                        key = { item ->
-                            when (item) {
-                                is FeedItem.Header -> "header_${selectedProvider ?: "default"}"
-                                is FeedItem.HorizontalList -> "${selectedProvider ?: "default"}_${item.title}"
-                            }
+                        key = { index, item ->
+                            val prefix = if (item is FeedItem.Header) "header" else "row"
+                            "${selectedProvider ?: "default"}_${prefix}_$index"
                         },
-                        contentType = { item ->
+                        contentType = { _, item ->
                             when (item) {
                                 is FeedItem.Header -> 1
                                 is FeedItem.HorizontalList -> 2
                             }
                         }
-                    ) { item ->
+                    ) { _, item ->
                         when (item) {
                             is FeedItem.Header -> FeedHeader(
                                 data = item.data,
@@ -313,6 +309,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                 providers = activeProviderNames,
                 selectedProvider = selectedProvider,
                 onProviderSelected = { chosen ->
+                    PluginRepository.clearCrashState(activity)
                     pluginManager.setSelectedProviderName(chosen)
                     selectedProvider = chosen
                     feedViewModel.fetchData(chosen)
@@ -321,3 +318,4 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
         }
     }
 }
+
