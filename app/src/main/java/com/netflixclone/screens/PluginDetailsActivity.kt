@@ -108,7 +108,11 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
         }
     }
 
-    val title = data?.title?.ifBlank { null } ?: cached?.title?.ifBlank { null } ?: fTitle.ifBlank { "Nightflix" }
+    val apiName = cached?.apiName?.takeIf { it.isNotBlank() }
+    val title = data?.title?.takeIf { it.isNotBlank() }
+        ?: cached?.title?.takeIf { it.isNotBlank() && !it.equals(apiName, true) }
+        ?: fTitle.takeIf { it.isNotBlank() && !it.equals(apiName, true) } ?: ""
+    val playTitle = title.ifBlank { apiName ?: "Nightflix" }
     val hero = data?.backdropUrl ?: data?.posterUrl ?: cached?.posterUrl ?: fPoster
     val isSeries = data?.isSeries == true
     val eps = data?.episodes.orEmpty()
@@ -118,7 +122,7 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
 
     fun playTop(pick: Boolean) {
         val ep = if (isSeries) curEps.firstOrNull() else null
-        play(ep?.data ?: data?.movieDataUrl, if (ep != null) "$title S$season E${ep.episode ?: 1}" else title, pick)
+        play(ep?.data ?: data?.movieDataUrl, if (ep != null) "$playTitle S$season E${ep.episode ?: 1}" else playTitle, pick)
     }
 
     LazyColumn(Modifier.fillMaxSize().background(Color.Black), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -138,24 +142,26 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
         }
         item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("N ", color = Color(0xFFE50914), fontSize = 14.sp, fontWeight = FontWeight.Black)
-                    Text(if (isSeries) "SERIES" else "FILM", color = Color(0xFFB8B8C2), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    cached?.apiName?.takeIf { it.isNotBlank() }?.let {
-                        Text(it, color = Color.White, fontSize = 11.sp, modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFF23232B)).padding(horizontal = 6.dp, vertical = 2.dp))
+                if (!loading && data != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("N ", color = Color(0xFFE50914), fontSize = 14.sp, fontWeight = FontWeight.Black)
+                        Text(if (isSeries) "SERIES" else "FILM", color = Color(0xFFB8B8C2), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        apiName?.let { Text(it, color = Color.White, fontSize = 11.sp, modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFF23232B)).padding(horizontal = 6.dp, vertical = 2.dp)) }
                     }
                 }
-                Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    data?.year?.let { Text("$it", color = Color(0xFFB8B8C2), fontSize = 13.sp) }
-                    Text("HD", color = Color.White, fontSize = 10.sp, modifier = Modifier.border(1.dp, Color(0xFF6A6A74), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
-                    data?.ratingText?.let { Text("★ $it", color = Color(0xFF46D369), fontSize = 13.sp, fontWeight = FontWeight.Bold) }
-                    data?.durationMins?.takeIf { it > 0 }?.let { m -> Text(if (m >= 60) "${m / 60}h ${m % 60}m" else "${m}m", color = Color(0xFFB8B8C2), fontSize = 13.sp) }
+                if (title.isNotBlank()) Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                if (!loading && data != null) {
+                    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        data?.year?.let { Text("$it", color = Color(0xFFB8B8C2), fontSize = 13.sp) }
+                        Text("HD", color = Color.White, fontSize = 10.sp, modifier = Modifier.border(1.dp, Color(0xFF6A6A74), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
+                        data?.ratingText?.let { Text("★ $it", color = Color(0xFF46D369), fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+                        data?.durationMins?.takeIf { it > 0 }?.let { m -> Text(if (m >= 60) "${m / 60}h ${m % 60}m" else "${m}m", color = Color(0xFFB8B8C2), fontSize = 13.sp) }
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 when {
-                    loading -> Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), Arrangement.Center, Alignment.CenterVertically) {
-                        CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                    loading -> Row(Modifier.fillMaxWidth().padding(vertical = 28.dp), Arrangement.Center, Alignment.CenterVertically) {
+                        CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.5.dp, modifier = Modifier.size(24.dp))
                         Text("  Loading details...", color = Color(0xFFB8B8C2), fontSize = 14.sp)
                     }
                     err != null -> Text(err.orEmpty(), color = Color(0xFFFF6B6B), fontSize = 13.sp)
@@ -196,7 +202,7 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
                     }
                 }
                 itemsIndexed(curEps) { i, ep ->
-                    val lbl = "$title S$season E${ep.episode ?: (i + 1)}"
+                    val lbl = "$playTitle S$season E${ep.episode ?: (i + 1)}"
                     EpRow(i, ep, hero, { play(ep.data, lbl, false) }, { play(ep.data, lbl, true) })
                 }
             } else if (recs.isNotEmpty()) {
@@ -223,7 +229,7 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
 @Composable
 private fun TabBtn(label: String, sel: Boolean, onClick: () -> Unit) {
     Column(Modifier.clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.width(58.dp).height(3.dp).background(if (sel) Color(0xFFE50914) else Color.Transparent))
+        Box(Modifier.width(68.dp).height(3.5.dp).clip(RoundedCornerShape(2.dp)).background(if (sel) Color(0xFFE50914) else Color.Transparent))
         Spacer(Modifier.height(6.dp))
         Text(label, color = if (sel) Color.White else Color(0xFF8C8C96), fontSize = 14.sp, fontWeight = FontWeight.Bold)
     }
