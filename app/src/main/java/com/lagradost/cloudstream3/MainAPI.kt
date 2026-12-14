@@ -33,14 +33,14 @@ fun mainPageOf(vararg elements: Pair<String, String>): List<MainPageData> =
 fun mainPage(url: String, name: String, horizontalImages: Boolean = false): MainPageData =
     MainPageData(name = name, data = url, horizontalImages = horizontalImages)
 
-fun newHomePageResponse(name: String, list: List<SearchResponse>, hasNext: Boolean = true): HomePageResponse =
-    HomePageResponse(listOf(HomePageList(name, list)), hasNext)
+fun newHomePageResponse(name: String, list: List<SearchResponse>, hasNext: Boolean? = null): HomePageResponse =
+    HomePageResponse(listOf(HomePageList(name, list)), hasNext ?: list.isNotEmpty())
 
-fun newHomePageResponse(list: HomePageList, hasNext: Boolean = true): HomePageResponse =
-    HomePageResponse(listOf(list), hasNext)
+fun newHomePageResponse(list: HomePageList, hasNext: Boolean? = null): HomePageResponse =
+    HomePageResponse(listOf(list), hasNext ?: list.list.isNotEmpty())
 
-fun newHomePageResponse(list: List<HomePageList>, hasNext: Boolean = true): HomePageResponse =
-    HomePageResponse(list, hasNext)
+fun newHomePageResponse(list: List<HomePageList>, hasNext: Boolean? = null): HomePageResponse =
+    HomePageResponse(list, hasNext ?: list.any { it.list.isNotEmpty() })
 
 fun newSubtitleFile(lang: String, url: String, initializer: SubtitleFile.() -> Unit = {}): SubtitleFile =
     SubtitleFile(lang = lang, url = url).apply(initializer)
@@ -158,13 +158,19 @@ suspend fun MainAPI.newTvSeriesLoadResponse(
 ).apply { initializer() }
 
 suspend fun MainAPI.newAnimeLoadResponse(
-    name: String,
+    name: String?,
     url: String,
     type: TvType,
+    comingSoonIfNone: Boolean = true,
     initializer: suspend AnimeLoadResponse.() -> Unit = {}
 ): AnimeLoadResponse = AnimeLoadResponse(
-    name = name, url = fixUrl(url), apiName = this.name, type = type
-).apply { initializer() }
+    name = name.orEmpty(), url = fixUrl(url), apiName = this.name, type = type
+).apply {
+    initializer()
+    if (comingSoonIfNone && episodes.values.all { it.isEmpty() }) {
+        comingSoon = true
+    }
+}
 
 suspend fun <T> MainAPI.newLiveStreamLoadResponse(
     name: String,
@@ -175,10 +181,10 @@ suspend fun <T> MainAPI.newLiveStreamLoadResponse(
     name = name, url = fixUrl(url), apiName = this.name, dataUrl = serializePluginData(dataUrl)
 ).apply { initializer() }
 
-fun MainAPI.newEpisode(data: Any?, initializer: Episode.() -> Unit = {}): Episode =
+fun <T> MainAPI.newEpisode(data: T, initializer: Episode.() -> Unit = {}): Episode =
     Episode(data = serializePluginData(data)).apply(initializer)
 
-fun newEpisode(data: Any?, initializer: Episode.() -> Unit = {}): Episode =
+fun <T> newEpisode(data: T, initializer: Episode.() -> Unit = {}): Episode =
     Episode(data = serializePluginData(data)).apply(initializer)
 
 fun Episode.addDate(date: String?, format: String = "yyyy-MM-dd") {
