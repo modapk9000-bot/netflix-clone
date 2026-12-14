@@ -95,8 +95,10 @@ data class AnimeSearchResponse(
     override var type: TvType? = TvType.Anime,
     override var posterUrl: String? = null,
     var year: Int? = null,
-    override var id: Int? = null,
     var dubStatus: EnumSet<DubStatus>? = null,
+    var otherName: String? = null,
+    var episodes: MutableMap<DubStatus, Int>? = null,
+    override var id: Int? = null,
     override var quality: SearchQuality? = null,
     override var posterHeaders: Map<String, String>? = null,
     override var score: Score? = null
@@ -117,7 +119,7 @@ data class LiveSearchResponse(
 
 data class HomePageList(
     val name: String,
-    val list: List<SearchResponse>,
+    var list: List<SearchResponse>,
     val isHorizontalImages: Boolean = false
 )
 
@@ -148,14 +150,18 @@ interface LoadResponse {
         fun LoadResponse.addActors(actors: List<String>?) {
             this.actors = actors?.map { ActorData(Actor(it)) }
         }
+        @JvmName("addActorsPair")
+        fun LoadResponse.addActors(actors: List<Pair<Actor, ActorRole?>>?) {
+            this.actors = actors?.map { ActorData(it.first, it.second) }
+        }
         fun LoadResponse.addActorsOnly(actors: List<String>?) {
             this.actors = actors?.map { ActorData(Actor(it)) }
         }
-        fun LoadResponse.addTrailer(trailer: String?, header: Map<String, String>? = null) {
-            if (!trailer.isNullOrBlank()) this.trailers.add(trailer)
+        fun LoadResponse.addTrailer(trailerUrl: String?, header: Map<String, String>? = null, addRaw: Boolean = false) {
+            if (!trailerUrl.isNullOrBlank()) this.trailers.add(trailerUrl)
         }
-        fun LoadResponse.addTrailer(trailers: List<String>?, header: Map<String, String>? = null) {
-            trailers?.filter { it.isNotBlank() }?.let { this.trailers.addAll(it) }
+        fun LoadResponse.addTrailer(trailerUrls: List<String>?, header: Map<String, String>? = null, addRaw: Boolean = false) {
+            trailerUrls?.filter { it.isNotBlank() }?.let { this.trailers.addAll(it) }
         }
         fun LoadResponse.addDuration(input: String?) {
             val mins = getDurationFromString(input)
@@ -175,6 +181,7 @@ interface LoadResponse {
         fun LoadResponse.addMalId(id: Int?) {}
         fun LoadResponse.addAniListId(id: Int?) {}
         fun LoadResponse.addSimklId(id: Int?) {}
+        fun LoadResponse.addKitsuId(id: String?) {}
     }
 }
 
