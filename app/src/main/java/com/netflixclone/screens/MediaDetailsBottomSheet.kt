@@ -63,10 +63,10 @@ class MediaDetailsBottomSheet(
         binding.detailsButton.setOnClickListener {
             if (PluginRepository.isPluginMedia(data.mediaId)) {
                 PluginDetailsActivity.start(
-                    context = requireContext(),
-                    mediaId = data.mediaId,
-                    title = resolvedPluginContent?.title ?: data.title,
-                    posterUrl = resolvedPluginContent?.posterUrl ?: data.posterUrl
+                    requireContext(),
+                    data.mediaId,
+                    resolvedPluginContent?.title ?: data.title,
+                    resolvedPluginContent?.posterUrl ?: data.posterUrl
                 )
                 dismiss()
             } else if (data.mediaType == "movie") {
