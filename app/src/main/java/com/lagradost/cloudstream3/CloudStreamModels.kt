@@ -285,8 +285,8 @@ data class AnimeLoadResponse(
     var showStatus: ShowStatus? = null
 ) : LoadResponse
 
-data class SubtitleFile(
-    val lang: String,
-    val url: String,
+data class SubtitleFile @JvmOverloads constructor(
+    var lang: String,
+    var url: String,
     var headers: Map<String, String>? = null
 )
