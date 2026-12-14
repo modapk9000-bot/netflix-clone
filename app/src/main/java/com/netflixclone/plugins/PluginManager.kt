@@ -138,7 +138,11 @@ class PluginManager private constructor(context: Context) {
         val activePlugins = getInstalledPlugins().filter { it.enabled }
         val result = mutableListOf<MainAPI>()
         for (plugin in activePlugins) {
-            loadedApiCache[plugin.id]?.let { result.add(it); continue }
+            val cached = loadedApiCache[plugin.id]
+            if (cached != null) {
+                result.add(cached)
+                continue
+            }
             val file = File(plugin.filePath)
             if (!file.exists()) continue
             val fileApis = fileApisCache.getOrPut(plugin.filePath) {
