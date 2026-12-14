@@ -2,8 +2,7 @@ package com.lagradost.cloudstream3
 
 import com.lagradost.cloudstream3.utils.ExtractorLink as UtilsExtractorLink
 import com.lagradost.cloudstream3.utils.Qualities as UtilsQualities
-import java.text.SimpleDateFormat
-import java.util.Locale
+import java.util.EnumSet
 
 typealias ExtractorLink = UtilsExtractorLink
 typealias Qualities = UtilsQualities
@@ -27,6 +26,7 @@ enum class VPNStatus { None, MightBeNeeded, Torrent }
 enum class ProviderType { DirectProvider, MetaProvider }
 enum class ShowStatus { Completed, Ongoing }
 enum class DubStatus(val id: Int) { None(-1), Subbed(0), Dubbed(1) }
+enum class SyncIdName { MyAnimeList, AniList, Simkl, Kitsu, LocalList }
 
 enum class TvType {
     Movie, TvSeries, Anime, AnimeMovie, OVA, Cartoon, Live,
@@ -46,6 +46,8 @@ data class ActorData(
     val roleString: String? = null,
     val voiceActor: Actor? = null
 )
+
+data class SeasonData(val season: Int, val name: String? = null)
 
 interface SearchResponse {
     val name: String
@@ -94,13 +96,24 @@ data class AnimeSearchResponse(
     override var posterUrl: String? = null,
     var year: Int? = null,
     override var id: Int? = null,
-    var dubStatus: EnumSetHolder? = null,
+    var dubStatus: EnumSet<DubStatus>? = null,
     override var quality: SearchQuality? = null,
     override var posterHeaders: Map<String, String>? = null,
     override var score: Score? = null
 ) : SearchResponse
 
-class EnumSetHolder
+data class LiveSearchResponse(
+    override val name: String,
+    override val url: String,
+    override val apiName: String,
+    override var type: TvType? = TvType.Live,
+    override var posterUrl: String? = null,
+    override var id: Int? = null,
+    override var quality: SearchQuality? = null,
+    override var posterHeaders: Map<String, String>? = null,
+    override var score: Score? = null,
+    var lang: String? = null
+) : SearchResponse
 
 data class HomePageList(
     val name: String,
@@ -118,6 +131,7 @@ interface LoadResponse {
     val apiName: String
     val type: TvType
     var posterUrl: String?
+    var posterHeaders: Map<String, String>?
     var year: Int?
     var plot: String?
     var rating: Int?
@@ -131,11 +145,17 @@ interface LoadResponse {
     var comingSoon: Boolean
 
     companion object {
-        suspend fun LoadResponse.addActors(actors: List<String>?) {
+        fun LoadResponse.addActors(actors: List<String>?) {
             this.actors = actors?.map { ActorData(Actor(it)) }
         }
-        suspend fun LoadResponse.addTrailer(trailer: String?) {
+        fun LoadResponse.addActorsOnly(actors: List<String>?) {
+            this.actors = actors?.map { ActorData(Actor(it)) }
+        }
+        fun LoadResponse.addTrailer(trailer: String?, header: Map<String, String>? = null) {
             if (!trailer.isNullOrBlank()) this.trailers.add(trailer)
+        }
+        fun LoadResponse.addTrailer(trailers: List<String>?, header: Map<String, String>? = null) {
+            trailers?.filter { it.isNotBlank() }?.let { this.trailers.addAll(it) }
         }
         fun LoadResponse.addDuration(input: String?) {
             val mins = getDurationFromString(input)
@@ -154,6 +174,7 @@ interface LoadResponse {
         fun LoadResponse.addTmdbId(id: String?) {}
         fun LoadResponse.addMalId(id: Int?) {}
         fun LoadResponse.addAniListId(id: Int?) {}
+        fun LoadResponse.addSimklId(id: Int?) {}
     }
 }
 
@@ -164,8 +185,30 @@ data class MovieLoadResponse(
     override val type: TvType = TvType.Movie,
     var dataUrl: String,
     override var posterUrl: String? = null,
+    override var posterHeaders: Map<String, String>? = null,
     override var year: Int? = null,
     override var plot: String? = null,
+    override var rating: Int? = null,
+    override var score: Score? = null,
+    override var tags: List<String>? = null,
+    override var duration: Int? = null,
+    override var trailers: MutableList<String> = mutableListOf(),
+    override var recommendations: List<SearchResponse>? = null,
+    override var backgroundPosterUrl: String? = null,
+    override var actors: List<ActorData>? = null,
+    override var comingSoon: Boolean = false
+) : LoadResponse
+
+data class LiveStreamLoadResponse(
+    override val name: String,
+    override val url: String,
+    override val apiName: String,
+    var dataUrl: String,
+    override var posterUrl: String? = null,
+    override var posterHeaders: Map<String, String>? = null,
+    override var year: Int? = null,
+    override var plot: String? = null,
+    override val type: TvType = TvType.Live,
     override var rating: Int? = null,
     override var score: Score? = null,
     override var tags: List<String>? = null,
@@ -188,15 +231,7 @@ data class Episode(
     var description: String? = null,
     var date: Long? = null,
     var runTime: Int? = null
-) {
-    fun addDate(dateStr: String?, format: String = "yyyy-MM-dd") {
-        if (dateStr.isNullOrBlank()) return
-        try {
-            this.date = SimpleDateFormat(format, Locale.US).parse(dateStr)?.time
-        } catch (_: Throwable) {
-        }
-    }
-}
+)
 
 data class TvSeriesLoadResponse(
     override val name: String,
@@ -205,6 +240,7 @@ data class TvSeriesLoadResponse(
     override val type: TvType = TvType.TvSeries,
     var episodes: List<Episode>,
     override var posterUrl: String? = null,
+    override var posterHeaders: Map<String, String>? = null,
     override var year: Int? = null,
     override var plot: String? = null,
     override var rating: Int? = null,
@@ -216,7 +252,8 @@ data class TvSeriesLoadResponse(
     override var backgroundPosterUrl: String? = null,
     override var actors: List<ActorData>? = null,
     override var comingSoon: Boolean = false,
-    var showStatus: ShowStatus? = null
+    var showStatus: ShowStatus? = null,
+    var seasonNames: List<SeasonData>? = null
 ) : LoadResponse
 
 data class AnimeLoadResponse(
@@ -226,6 +263,7 @@ data class AnimeLoadResponse(
     override val type: TvType = TvType.Anime,
     var episodes: MutableMap<DubStatus, List<Episode>> = mutableMapOf(),
     override var posterUrl: String? = null,
+    override var posterHeaders: Map<String, String>? = null,
     override var year: Int? = null,
     override var plot: String? = null,
     override var rating: Int? = null,
@@ -243,5 +281,5 @@ data class AnimeLoadResponse(
 data class SubtitleFile(
     val lang: String,
     val url: String,
-    val headers: Map<String, String>? = null
+    var headers: Map<String, String>? = null
 )
