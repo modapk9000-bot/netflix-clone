@@ -62,7 +62,13 @@ class MediaDetailsBottomSheet(
 
         binding.detailsButton.setOnClickListener {
             if (PluginRepository.isPluginMedia(data.mediaId)) {
-                openPluginEpisodesOrServers()
+                PluginDetailsActivity.start(
+                    context = requireContext(),
+                    mediaId = data.mediaId,
+                    title = resolvedPluginContent?.title ?: data.title,
+                    posterUrl = resolvedPluginContent?.posterUrl ?: data.posterUrl
+                )
+                dismiss()
             } else if (data.mediaType == "movie") {
                 val intent = Intent(activity, MovieDetailsActivity::class.java)
                 intent.putExtra("id", data.mediaId)
@@ -126,37 +132,7 @@ class MediaDetailsBottomSheet(
             }.onFailure { err ->
                 val msg = err.message ?: "Unknown error"
                 binding.overviewText.text = "Details error: $msg"
-                if (autoPlay) {
-                    showErrorDialog("Media Load Error", msg)
-                }
-            }
-        }
-    }
-
-    private fun openPluginEpisodesOrServers() {
-        if (isResolvingStream) return
-        viewLifecycleOwner.lifecycleScope.launch {
-            val content = resolvedPluginContent ?: run {
-                binding.overviewText.text = "Fetching episodes & servers..."
-                val res = PluginRepository.loadMediaDetails(requireContext(), data.mediaId)
-                res.onFailure { err ->
-                    val msg = err.message ?: "Unknown error"
-                    binding.overviewText.text = "Details error: $msg"
-                    showErrorDialog("Details Error", msg)
-                    return@launch
-                }
-                res.getOrNull()?.also { resolvedPluginContent = it }
-            } ?: return@launch
-
-            if (content.isSeries && content.episodes.isNotEmpty()) {
-                val labels = content.episodes.mapIndexed { idx, ep -> buildEpisodeLabel(idx, ep) }.toTypedArray()
-                AlertDialog.Builder(requireContext(), android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle("${content.title} - Select Episode")
-                    .setItems(labels) { _, which -> playPluginMedia(episodeIndex = which, showServerPicker = true) }
-                    .setNegativeButton("Cancel", null)
-                    .show()
-            } else {
-                playPluginMedia(episodeIndex = 0, showServerPicker = true)
+                if (autoPlay) showErrorDialog("Media Load Error", msg)
             }
         }
     }
