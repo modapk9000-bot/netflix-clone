@@ -4,61 +4,21 @@ import android.util.Base64
 import com.lagradost.cloudstream3.utils.AppUtils
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.loadExtractor as utilsLoadExtractor
-import com.lagradost.nicehttp.Requests
-import com.lagradost.nicehttp.ResponseParser
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import okhttp3.Interceptor
-import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
-import kotlin.reflect.KClass
 
 const val USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
 val mapper = AppUtils.mapper
 
-private val jacksonResponseParser = object : ResponseParser {
-    override fun <T : Any> parse(text: String, kClass: KClass<T>): T {
-        return AppUtils.mapper.readValue(text, kClass.java)
-    }
+fun mainPageOf(vararg elements: Pair<String, String>): List<MainPageData> =
+    elements.map { MainPageData(name = it.second, data = it.first) }
 
-    override fun <T : Any> parseSafe(text: String, kClass: KClass<T>): T? {
-        return try {
-            AppUtils.mapper.readValue(text, kClass.java)
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    override fun writeValueAsString(obj: Any): String {
-        return AppUtils.mapper.writeValueAsString(obj)
-    }
-}
-
-var app = Requests(
-    baseClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build(),
-    defaultHeaders = mapOf("User-Agent" to USER_AGENT),
-    responseParser = jacksonResponseParser
-)
-
-fun mainPageOf(vararg elements: Pair<String, String>): List<MainPageData> {
-    return elements.map { MainPageData(name = it.second, data = it.first) }
-}
-
-fun mainPage(
-    url: String,
-    name: String,
-    horizontalImages: Boolean = false
-): MainPageData {
-    return MainPageData(name = name, data = url, horizontalImages = horizontalImages)
-}
+fun mainPage(url: String, name: String, horizontalImages: Boolean = false): MainPageData =
+    MainPageData(name = name, data = url, horizontalImages = horizontalImages)
 
 fun getQualityFromString(string: String?): SearchQuality {
     val clean = string?.replace(" ", "")?.lowercase().orEmpty()
@@ -75,6 +35,19 @@ fun getQualityFromString(string: String?): SearchQuality {
     }
 }
 
+fun fixTitle(str: String): String =
+    str.split(" ").joinToString(" ") { w ->
+        w.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+    }
+
+fun getDurationFromString(str: String?): Int? {
+    if (str.isNullOrBlank()) return null
+    val hours = Regex("(\\d+)\\s*h", RegexOption.IGNORE_CASE).find(str)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+    val mins = Regex("(\\d+)\\s*m", RegexOption.IGNORE_CASE).find(str)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    if (mins != null) return hours * 60 + mins
+    return str.filter { it.isDigit() }.toIntOrNull()
+}
+
 fun SearchResponse.addPoster(url: String?, headers: Map<String, String>? = null) {
     this.posterUrl = url
     if (headers != null) this.posterHeaders = headers
@@ -83,6 +56,9 @@ fun SearchResponse.addPoster(url: String?, headers: Map<String, String>? = null)
 fun SearchResponse.addQuality(quality: String?) {
     this.quality = getQualityFromString(quality)
 }
+
+fun newEpisode(data: Any?, initializer: Episode.() -> Unit = {}): Episode =
+    Episode(data = data?.toString().orEmpty()).apply(initializer)
 
 inline fun <reified T> parseJson(value: String): T = AppUtils.parseJson(value)
 
@@ -126,17 +102,12 @@ open class MainAPI {
         return when {
             url.startsWith("http://") || url.startsWith("https://") -> url
             url.startsWith("//") -> "https:$url"
-            mainUrl.isNotBlank() -> {
-                val base = mainUrl.trimEnd('/')
-                val path = if (url.startsWith("/")) url else "/$url"
-                "$base$path"
-            }
+            mainUrl.isNotBlank() -> "${mainUrl.trimEnd('/')}${if (url.startsWith("/")) url else "/$url"}"
             else -> url
         }
     }
 
-    fun fixUrlNull(url: String?): String? =
-        if (url.isNullOrBlank()) null else fixUrl(url)
+    fun fixUrlNull(url: String?): String? = if (url.isNullOrBlank()) null else fixUrl(url)
 
     fun mainPageOf(vararg elements: Pair<String, String>): List<MainPageData> =
         elements.map { MainPageData(name = it.second, data = it.first) }
@@ -150,14 +121,12 @@ open class MainAPI {
         type: TvType = TvType.Movie,
         fix: Boolean = true,
         initializer: MovieSearchResponse.() -> Unit = {}
-    ): MovieSearchResponse {
-        return MovieSearchResponse(
-            name = name,
-            url = if (fix) fixUrl(url) else url,
-            apiName = this.name,
-            type = type
-        ).apply(initializer)
-    }
+    ): MovieSearchResponse = MovieSearchResponse(
+        name = name,
+        url = if (fix) fixUrl(url) else url,
+        apiName = this.name,
+        type = type
+    ).apply(initializer)
 
     fun newTvSeriesSearchResponse(
         name: String,
@@ -165,14 +134,12 @@ open class MainAPI {
         type: TvType = TvType.TvSeries,
         fix: Boolean = true,
         initializer: TvSeriesSearchResponse.() -> Unit = {}
-    ): TvSeriesSearchResponse {
-        return TvSeriesSearchResponse(
-            name = name,
-            url = if (fix) fixUrl(url) else url,
-            apiName = this.name,
-            type = type
-        ).apply(initializer)
-    }
+    ): TvSeriesSearchResponse = TvSeriesSearchResponse(
+        name = name,
+        url = if (fix) fixUrl(url) else url,
+        apiName = this.name,
+        type = type
+    ).apply(initializer)
 
     fun newAnimeSearchResponse(
         name: String,
@@ -180,14 +147,12 @@ open class MainAPI {
         type: TvType = TvType.Anime,
         fix: Boolean = true,
         initializer: AnimeSearchResponse.() -> Unit = {}
-    ): AnimeSearchResponse {
-        return AnimeSearchResponse(
-            name = name,
-            url = if (fix) fixUrl(url) else url,
-            apiName = this.name,
-            type = type
-        ).apply(initializer)
-    }
+    ): AnimeSearchResponse = AnimeSearchResponse(
+        name = name,
+        url = if (fix) fixUrl(url) else url,
+        apiName = this.name,
+        type = type
+    ).apply(initializer)
 
     suspend fun newMovieLoadResponse(
         name: String,
@@ -195,15 +160,13 @@ open class MainAPI {
         type: TvType,
         data: Any?,
         initializer: suspend MovieLoadResponse.() -> Unit = {}
-    ): MovieLoadResponse {
-        return MovieLoadResponse(
-            name = name,
-            url = fixUrl(url),
-            apiName = this.name,
-            type = type,
-            dataUrl = data?.toString().orEmpty()
-        ).apply { initializer() }
-    }
+    ): MovieLoadResponse = MovieLoadResponse(
+        name = name,
+        url = fixUrl(url),
+        apiName = this.name,
+        type = type,
+        dataUrl = data?.toString().orEmpty()
+    ).apply { initializer() }
 
     suspend fun newTvSeriesLoadResponse(
         name: String,
@@ -211,50 +174,37 @@ open class MainAPI {
         type: TvType,
         episodes: List<Episode>,
         initializer: suspend TvSeriesLoadResponse.() -> Unit = {}
-    ): TvSeriesLoadResponse {
-        return TvSeriesLoadResponse(
-            name = name,
-            url = fixUrl(url),
-            apiName = this.name,
-            type = type,
-            episodes = episodes
-        ).apply { initializer() }
-    }
+    ): TvSeriesLoadResponse = TvSeriesLoadResponse(
+        name = name,
+        url = fixUrl(url),
+        apiName = this.name,
+        type = type,
+        episodes = episodes
+    ).apply { initializer() }
 
     suspend fun newAnimeLoadResponse(
         name: String,
         url: String,
         type: TvType,
         initializer: suspend AnimeLoadResponse.() -> Unit = {}
-    ): AnimeLoadResponse {
-        return AnimeLoadResponse(
-            name = name,
-            url = fixUrl(url),
-            apiName = this.name,
-            type = type
-        ).apply { initializer() }
-    }
+    ): AnimeLoadResponse = AnimeLoadResponse(
+        name = name,
+        url = fixUrl(url),
+        apiName = this.name,
+        type = type
+    ).apply { initializer() }
 
-    fun newEpisode(
-        data: Any?,
-        initializer: Episode.() -> Unit = {}
-    ): Episode = Episode(data = data?.toString().orEmpty()).apply(initializer)
+    fun newEpisode(data: Any?, initializer: Episode.() -> Unit = {}): Episode =
+        Episode(data = data?.toString().orEmpty()).apply(initializer)
 
-    fun newHomePageResponse(
-        name: String,
-        list: List<SearchResponse>,
-        hasNext: Boolean = false
-    ): HomePageResponse = HomePageResponse(listOf(HomePageList(name, list)), hasNext)
+    fun newHomePageResponse(name: String, list: List<SearchResponse>, hasNext: Boolean = false): HomePageResponse =
+        HomePageResponse(listOf(HomePageList(name, list)), hasNext)
 
-    fun newHomePageResponse(
-        list: HomePageList,
-        hasNext: Boolean = false
-    ): HomePageResponse = HomePageResponse(listOf(list), hasNext)
+    fun newHomePageResponse(list: HomePageList, hasNext: Boolean = false): HomePageResponse =
+        HomePageResponse(listOf(list), hasNext)
 
-    fun newHomePageResponse(
-        list: List<HomePageList>,
-        hasNext: Boolean = false
-    ): HomePageResponse = HomePageResponse(list, hasNext)
+    fun newHomePageResponse(list: List<HomePageList>, hasNext: Boolean = false): HomePageResponse =
+        HomePageResponse(list, hasNext)
 
     open fun getVideoInterceptor(extractorLink: ExtractorLink): Interceptor? = null
     open suspend fun extractorVerifier(extractorLink: ExtractorLink) {}
@@ -273,8 +223,13 @@ open class MainAPI {
 
 suspend fun loadExtractor(
     url: String,
+    subtitleCallback: (SubtitleFile) -> Unit,
+    callback: (ExtractorLink) -> Unit
+): Boolean = utilsLoadExtractor(url, null, subtitleCallback, callback)
+
+suspend fun loadExtractor(
+    url: String,
     referer: String? = null,
     subtitleCallback: (SubtitleFile) -> Unit,
     callback: (ExtractorLink) -> Unit
 ): Boolean = utilsLoadExtractor(url, referer, subtitleCallback, callback)
-
