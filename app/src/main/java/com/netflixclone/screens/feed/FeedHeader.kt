@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -40,6 +41,15 @@ import com.netflixclone.constants.ImageSize
 import com.netflixclone.data_models.Media
 import com.netflixclone.extensions.getPosterUrl
 import com.netflixclone.helpers.getGenresText
+import com.netflixclone.plugins.PluginRepository
+
+private data class HeroUiModel(
+    val title: String,
+    val posterUrl: String?,
+    val typeLabel: String,
+    val metaLine: String,
+    val sourceBadge: String?
+)
 
 @Composable
 fun FeedHeader(
@@ -54,210 +64,422 @@ fun FeedHeader(
             configuration.screenWidthDp > configuration.screenHeightDp
     }
 
-    val (posterUrl, genresText) = remember(data) {
+    val hero = remember(data) {
         when (data) {
-            is Media.Movie -> Pair(
-                data.getPosterUrl(ImageSize.ORIGINAL),
-                getGenresText(data.genreIds)
+            is Media.Movie -> {
+                val cached = PluginRepository.getCachedItem(data.id)
+                val genres = getGenresText(data.genreIds).orEmpty()
+                val meta = buildList {
+                    cached?.year?.let { add(it.toString()) }
+                    if (genres.isNotBlank()) add(genres)
+                    if (isEmpty()) add("HD")
+                }.joinToString("  •  ")
+                HeroUiModel(
+                    title = data.title,
+                    posterUrl = data.getPosterUrl(ImageSize.ORIGINAL),
+                    typeLabel = "FILM",
+                    metaLine = meta,
+                    sourceBadge = cached?.apiName
+                )
+            }
+            is Media.Tv -> {
+                val cached = PluginRepository.getCachedItem(data.id)
+                val genres = getGenresText(data.genreIds).orEmpty()
+                val meta = buildList {
+                    cached?.year?.let { add(it.toString()) }
+                    if (genres.isNotBlank()) add(genres)
+                    if (isEmpty()) add("HD")
+                }.joinToString("  •  ")
+                HeroUiModel(
+                    title = data.name,
+                    posterUrl = data.getPosterUrl(ImageSize.ORIGINAL),
+                    typeLabel = "SERIES",
+                    metaLine = meta,
+                    sourceBadge = cached?.apiName
+                )
+            }
+            else -> HeroUiModel(
+                title = "Nightflix",
+                posterUrl = null,
+                typeLabel = "FEATURED",
+                metaLine = "",
+                sourceBadge = null
             )
-            is Media.Tv -> Pair(
-                data.getPosterUrl(ImageSize.ORIGINAL),
-                getGenresText(data.genreIds)
-            )
-            else -> Pair(null, null)
         }
     }
 
-    var myListFocused by remember { mutableStateOf(false) }
     var playFocused by remember { mutableStateOf(false) }
     var infoFocused by remember { mutableStateOf(false) }
-
-    val myListInteraction = remember { MutableInteractionSource() }
     val playInteraction = remember { MutableInteractionSource() }
     val infoInteraction = remember { MutableInteractionSource() }
+    val cardInteraction = remember { MutableInteractionSource() }
 
-    val headerModifier = if (isTv) {
-        Modifier
-            .fillMaxWidth()
-            .height(250.dp)
-    } else {
-        Modifier
-            .fillMaxWidth()
-            .aspectRatio(0.7f)
-    }
-
-    Box(headerModifier) {
-        AsyncImage(
-            model = posterUrl,
-            contentDescription = null,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,
-        )
-
+    if (isTv) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (isTv) Modifier.height(100.dp) else Modifier.aspectRatio(1.5f))
-                .background(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            colorResource(R.color.black_transparent),
-                            Color.Transparent
-                        )
-                    )
-                )
-        )
-
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .align(alignment = Alignment.BottomCenter)
-                .background(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color.Black
-                        )
-                    )
-                ),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .height(310.dp)
+                .background(Color.Black)
         ) {
-            Text(
-                text = genresText.orEmpty(),
-                modifier = Modifier.padding(top = if (isTv) 40.dp else 120.dp),
-                color = colorResource(R.color.text_primary),
-                fontSize = 12.sp,
-                overflow = TextOverflow.Ellipsis,
-                maxLines = 2
+            AsyncImage(
+                model = hero.posterUrl,
+                contentDescription = hero.title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
             )
 
-            Row(
-                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(
-                    modifier = Modifier
-                        .width(80.dp)
-                        .graphicsLayer {
-                            val scale = if (myListFocused) 1.05f else 1f
-                            scaleX = scale
-                            scaleY = scale
-                        }
-                        .clip(RoundedCornerShape(8.dp))
-                        .border(
-                            width = if (myListFocused) 2.dp else 0.dp,
-                            color = if (myListFocused) Color.White else Color.Transparent,
-                            shape = RoundedCornerShape(8.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xF008080A),
+                                Color(0xB308080A),
+                                Color.Transparent
+                            )
                         )
-                        .onFocusChanged { myListFocused = it.isFocused }
-                        .clickable(
-                            interactionSource = myListInteraction,
-                            indication = if (isTv) null else rememberRipple(),
-                            onClick = {}
-                        )
-                        .padding(vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_add),
-                        "",
-                        modifier = Modifier
-                            .width(20.dp)
-                            .height(20.dp),
-                        colorFilter = ColorFilter.tint(colorResource(R.color.white))
                     )
+            )
 
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0x99000000),
+                                Color.Transparent,
+                                Color.Black
+                            )
+                        )
+                    )
+            )
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth(0.65f)
+                    .padding(start = 28.dp, bottom = 22.dp, end = 24.dp)
+            ) {
+                NetflixTypeBadge(hero.typeLabel, hero.sourceBadge)
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = hero.title,
+                    color = Color.White,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (hero.metaLine.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "My List",
-                        Modifier.padding(top = 2.dp),
-                        colorResource(R.color.text_secondary),
-                        12.sp
+                        text = hero.metaLine,
+                        color = Color(0xFFD6D6DC),
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .height(40.dp)
+                            .graphicsLayer {
+                                val s = if (playFocused) 1.06f else 1f
+                                scaleX = s; scaleY = s
+                            }
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White)
+                            .border(
+                                width = if (playFocused) 2.5.dp else 0.dp,
+                                color = if (playFocused) colorResource(R.color.red) else Color.Transparent,
+                                shape = RoundedCornerShape(6.dp)
+                            )
+                            .focusRequester(playFocusRequester)
+                            .onFocusChanged { playFocused = it.isFocused }
+                            .clickable(
+                                interactionSource = playInteraction,
+                                indication = null,
+                                onClick = { onPlayClick(data) }
+                            )
+                            .padding(horizontal = 22.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_play),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            colorFilter = ColorFilter.tint(Color.Black)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Play",
+                            color = Color.Black,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .height(40.dp)
+                            .graphicsLayer {
+                                val s = if (infoFocused) 1.06f else 1f
+                                scaleX = s; scaleY = s
+                            }
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xCC2A2A32))
+                            .border(
+                                width = if (infoFocused) 2.dp else 1.dp,
+                                color = if (infoFocused) Color.White else Color.White.copy(alpha = 0.2f),
+                                shape = RoundedCornerShape(6.dp)
+                            )
+                            .onFocusChanged { infoFocused = it.isFocused }
+                            .clickable(
+                                interactionSource = infoInteraction,
+                                indication = null,
+                                onClick = { onInfoClick(data) }
+                            )
+                            .padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_info),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            colorFilter = ColorFilter.tint(Color.White)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "More Info",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // Modern Netflix Mobile Featured Card with Ambient Backdrop Glow
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF28080B),
+                        Color(0xFF140709),
+                        Color.Black
+                    )
+                )
+            )
+            .padding(top = 112.dp, start = 18.dp, end = 18.dp, bottom = 14.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.72f)
+                .clip(RoundedCornerShape(14.dp))
+                .border(
+                    width = 1.dp,
+                    color = Color.White.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(14.dp)
+                )
+                .background(Color(0xFF141418))
+                .clickable(
+                    interactionSource = cardInteraction,
+                    indication = rememberRipple(color = Color.White),
+                    onClick = { onInfoClick(data) }
+                )
+        ) {
+            AsyncImage(
+                model = hero.posterUrl,
+                contentDescription = hero.title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+
+            // Bottom cinematic gradient scrim
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.62f)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color(0x8808080A),
+                                Color(0xE608080A),
+                                Color(0xFA060608)
+                            )
+                        )
+                    )
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                NetflixTypeBadge(hero.typeLabel, hero.sourceBadge)
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = hero.title,
+                    color = Color.White,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (hero.metaLine.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = hero.metaLine,
+                        color = Color(0xFFE0E0E6),
+                        fontSize = 12.5.sp,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
 
                 Row(
-                    modifier = Modifier
-                        .padding(horizontal = 32.dp)
-                        .height(34.dp)
-                        .graphicsLayer {
-                            val scale = if (playFocused) 1.05f else 1f
-                            scaleX = scale
-                            scaleY = scale
-                        }
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color.White)
-                        .border(
-                            width = if (playFocused) 2.5.dp else 0.dp,
-                            color = if (playFocused) colorResource(R.color.red) else Color.Transparent,
-                            shape = RoundedCornerShape(4.dp)
-                        )
-                        .focusRequester(playFocusRequester)
-                        .onFocusChanged { playFocused = it.isFocused }
-                        .clickable(
-                            interactionSource = playInteraction,
-                            indication = if (isTv) null else rememberRipple(bounded = false, color = Color.DarkGray),
-                            onClick = { onPlayClick(data) }
-                        )
-                        .padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_play),
-                        contentDescription = null,
-                        modifier = Modifier.size(24.dp),
-                        colorFilter = ColorFilter.tint(Color.Black)
-                    )
-
-                    Text(
-                        text = "Play",
-                        modifier = Modifier.padding(start = 4.dp),
-                        color = Color.Black,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .width(80.dp)
-                        .graphicsLayer {
-                            val scale = if (infoFocused) 1.05f else 1f
-                            scaleX = scale
-                            scaleY = scale
-                        }
-                        .clip(RoundedCornerShape(8.dp))
-                        .border(
-                            width = if (infoFocused) 2.dp else 0.dp,
-                            color = if (infoFocused) Color.White else Color.Transparent,
-                            shape = RoundedCornerShape(8.dp)
-                        )
-                        .onFocusChanged { infoFocused = it.isFocused }
-                        .clickable(
-                            interactionSource = infoInteraction,
-                            indication = if (isTv) null else rememberRipple(),
-                            onClick = { onInfoClick(data) }
-                        )
-                        .padding(vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_info),
-                        contentDescription = null,
+                    // Crisp White Netflix Play Button
+                    Row(
                         modifier = Modifier
-                            .width(20.dp)
-                            .height(20.dp),
-                        colorFilter = ColorFilter.tint(colorResource(R.color.white))
-                    )
+                            .weight(1f)
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White)
+                            .focusRequester(playFocusRequester)
+                            .clickable(
+                                interactionSource = playInteraction,
+                                indication = rememberRipple(color = Color.DarkGray),
+                                onClick = { onPlayClick(data) }
+                            ),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_play),
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                            colorFilter = ColorFilter.tint(Color.Black)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Play",
+                            color = Color.Black,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
 
-                    Text(
-                        "Info",
-                        Modifier.padding(top = 2.dp),
-                        colorResource(R.color.text_secondary),
-                        12.sp
-                    )
+                    // Translucent Dark-Glass Info / Episodes Button
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xCC2C2C32))
+                            .border(
+                                width = 1.dp,
+                                color = Color.White.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(6.dp)
+                            )
+                            .clickable(
+                                interactionSource = infoInteraction,
+                                indication = rememberRipple(color = Color.White),
+                                onClick = { onInfoClick(data) }
+                            ),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_info),
+                            contentDescription = null,
+                            modifier = Modifier.size(19.dp),
+                            colorFilter = ColorFilter.tint(Color.White)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "More Info",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NetflixTypeBadge(typeLabel: String, sourceBadge: String?) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = "N",
+            color = Color(0xFFE50914),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Black
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = typeLabel,
+            color = Color(0xFFE6E6EA),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 2.5.sp
+        )
+        if (!sourceBadge.isNullOrBlank()) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color(0x99000000))
+                    .border(
+                        width = 0.8.dp,
+                        color = Color.White.copy(alpha = 0.25f),
+                        shape = RoundedCornerShape(4.dp)
+                    )
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = sourceBadge,
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }
@@ -281,6 +503,7 @@ fun FeedHeaderPreview() {
         Modifier
             .width(411.dp)
             .height(731.dp)
+            .background(Color.Black)
     ) {
         FeedHeader(sampleMovie, onInfoClick = {})
     }
