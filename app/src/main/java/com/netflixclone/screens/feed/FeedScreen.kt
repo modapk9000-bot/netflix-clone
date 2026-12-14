@@ -10,6 +10,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -63,8 +64,8 @@ object Tab {
     const val CATEGORIES = "Categories"
 }
 
-private val TV_KEYS = listOf("series", "show", "tv", "drama", "korean", "anime", "special", "season", "web", "serial", "stories", "original")
-private val MOVIE_KEYS = listOf("movie", "film", "cinema", "bollywood", "hollywood", "tollywood", "kollywood", "blockbuster", "release")
+private val TV_KEYS = listOf("series", "show", "tv", "drama", "k-drama", "korean", "anime", "special", "season", "web", "serial", "sitcom", "laughs", "supernatural", "epic worlds", "bingeworthy", "stories", "original")
+private val MOVIE_KEYS = listOf("movie", "film", "cinema", "bollywood", "hollywood", "tollywood", "kollywood", "blockbuster", "release", "hits")
 
 @Composable
 fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
@@ -81,12 +82,14 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     val lifecycle = LocalLifecycleOwner.current
     val pm = remember { PluginManager.getInstance(act) }
     val scope = rememberCoroutineScope()
-    val statusTop = with(LocalDensity.current) {
+    val density = LocalDensity.current
+    val statusTop = remember(isTv, density) {
         if (isTv) 0.dp else {
             val id = act.resources.getIdentifier("status_bar_height", "dimen", "android")
-            if (id > 0) act.resources.getDimensionPixelSize(id).toDp() else 28.dp
+            with(density) { if (id > 0) act.resources.getDimensionPixelSize(id).toDp() else 28.dp }
         }
     }
+    val topOffsetPx = remember(statusTop, density) { with(density) { (statusTop + 60.dp).toPx() } }
 
     var providers by remember { mutableStateOf<List<String>>(emptyList()) }
     var selectedProv by remember { mutableStateOf<String?>(null) }
@@ -102,12 +105,12 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     }
 
     fun openDetails(media: Media) {
-        val (id, title, poster) = when (media) {
+        val (id, t, p) = when (media) {
             is Media.Movie -> Triple(media.id, media.title, media.posterPath)
             is Media.Tv -> Triple(media.id, media.name, media.posterPath)
             else -> Triple(0, "", null)
         }
-        if (id != 0 && PluginRepository.isPluginMedia(id)) PluginDetailsActivity.start(act, id, title, poster)
+        if (id != 0 && PluginRepository.isPluginMedia(id)) PluginDetailsActivity.start(act, id, t, p)
         else handleFeedItemClick(act, media)
     }
 
@@ -125,27 +128,22 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
             id != 0 && PluginRepository.isPluginMedia(id)
         }
     }
+
     val items = remember(rawItems, filter, isLoading, providers, hasPlugin) {
         if (providers.isNotEmpty() && isLoading && !hasPlugin) emptyList()
         else if (filter == null) rawItems
         else {
             val wantTv = filter == Tab.TV_SHOWS
-            val rows = rawItems.filterIsInstance<FeedItem.HorizontalList>().mapNotNull { r ->
+            val allRows = rawItems.filterIsInstance<FeedItem.HorizontalList>()
+            val strict = allRows.filter { r ->
                 val t = r.title.lowercase()
                 val tvRow = TV_KEYS.any { t.contains(it) }
                 val movRow = MOVIE_KEYS.any { t.contains(it) }
-                when {
-                    wantTv && tvRow && !movRow -> r
-                    !wantTv && movRow && !tvRow -> r
-                    (wantTv && movRow && !tvRow) || (!wantTv && tvRow && !movRow) -> null
-                    else -> {
-                        val sub = r.data.filter { if (wantTv) it is Media.Tv else it is Media.Movie }
-                        if (sub.isNotEmpty() && sub.size < r.data.size) FeedItem.HorizontalList(r.title, sub, r.isLarge)
-                        else if (wantTv && r.data.all { it is Media.Tv }) r
-                        else if (!wantTv && r.data.all { it is Media.Movie } && !tvRow) r
-                        else null
-                    }
-                }
+                if (wantTv) (tvRow && !movRow) || r.data.any { it is Media.Tv } else movRow && !tvRow
+            }
+            val rows = if (strict.isNotEmpty()) strict else allRows.filter { r ->
+                val t = r.title.lowercase()
+                if (wantTv) !MOVIE_KEYS.any { t.contains(it) } else !TV_KEYS.any { t.contains(it) }
             }
             if (rows.isEmpty()) rawItems else buildList {
                 rows.first().data.firstOrNull()?.let { add(FeedItem.Header(it)) }
@@ -160,7 +158,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
 
     val listState = rememberLazyListState()
     val scrolled by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 36 } }
-    val topBg by animateColorAsState(if (scrolled) Color(0xEB0A0A0E) else Color.Transparent)
+    val topBg by animateColorAsState(if (scrolled) Color(0xF00A0A0E) else Color.Transparent)
     val playFocus = remember { FocusRequester() }
     var plugFocus by remember { mutableStateOf(false) }
     var searchFocus by remember { mutableStateOf(false) }
@@ -222,15 +220,11 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                             Icon(Icons.Filled.Close, "Clear", tint = Color.White, modifier = Modifier.size(16.dp))
                         }
                     }
-                    if (filter == null || filter == Tab.TV_SHOWS) {
-                        FilterPill(Tab.TV_SHOWS, filter == Tab.TV_SHOWS, isTv, false, ::toPlay) {
-                            filter = if (filter == Tab.TV_SHOWS) null else Tab.TV_SHOWS; scope.launch { listState.scrollToItem(0) }
-                        }
+                    if (filter == null || filter == Tab.TV_SHOWS) FilterPill(Tab.TV_SHOWS, filter == Tab.TV_SHOWS, isTv, false, ::toPlay) {
+                        filter = if (filter == Tab.TV_SHOWS) null else Tab.TV_SHOWS; scope.launch { listState.scrollToItem(0) }
                     }
-                    if (filter == null || filter == Tab.MOVIES) {
-                        FilterPill(Tab.MOVIES, filter == Tab.MOVIES, isTv, false, ::toPlay) {
-                            filter = if (filter == Tab.MOVIES) null else Tab.MOVIES; scope.launch { listState.scrollToItem(0) }
-                        }
+                    if (filter == null || filter == Tab.MOVIES) FilterPill(Tab.MOVIES, filter == Tab.MOVIES, isTv, false, ::toPlay) {
+                        filter = if (filter == Tab.MOVIES) null else Tab.MOVIES; scope.launch { listState.scrollToItem(0) }
                     }
                     FilterPill(Tab.CATEGORIES, showCats, isTv, true, ::toPlay) { showCats = true }
                 }
@@ -242,7 +236,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
         }
 
         if (showCats) {
-            Box(Modifier.fillMaxSize().background(Color(0xEE08080C)).clickable { showCats = false }) {
+            Box(Modifier.fillMaxSize().background(Color(0xF506060A)).clickable { showCats = false }) {
                 LazyColumn(Modifier.fillMaxSize().padding(top = statusTop + 56.dp, bottom = 96.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(22.dp)) {
                     item {
                         Text("Home", color = if (filter == null) Color.White else Color(0xFFB0B0BA), fontSize = 20.sp, fontWeight = FontWeight.Bold,
@@ -250,7 +244,10 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                     }
                     itemsIndexed(cats) { _, (rowIdx, rowTitle) ->
                         Text(rowTitle, color = Color(0xFFD6D6DE), fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 24.dp).clickable { showCats = false; scope.launch { listState.animateScrollToItem(rowIdx) } })
+                            modifier = Modifier.padding(horizontal = 24.dp).clickable {
+                                showCats = false
+                                scope.launch { listState.scrollToItem(rowIdx); if (rowIdx > 0) listState.animateScrollBy(-topOffsetPx) }
+                            })
                     }
                 }
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp).size(52.dp).clip(CircleShape).background(Color.White).clickable { showCats = false }, contentAlignment = Alignment.Center) {
