@@ -66,12 +66,13 @@ fun FeedHeader(
         is Media.Tv -> data.id
         is Media.Person -> data.id
     }
+    val isPlugin = remember(mediaId) { mediaId != 0 && PluginRepository.isPluginMedia(mediaId) }
     val cached = remember(mediaId) { PluginRepository.getCachedItem(mediaId) }
     var resolved by remember(mediaId) { mutableStateOf<ResolvedPluginContent?>(null) }
 
     LaunchedEffect(mediaId) {
         resolved = null
-        if (mediaId != 0 && PluginRepository.isPluginMedia(mediaId)) {
+        if (isPlugin) {
             PluginRepository.loadMediaDetails(context, mediaId).onSuccess { resolved = it }
         }
     }
@@ -86,6 +87,7 @@ fun FeedHeader(
         ?: baseTitle.takeIf { it.isNotBlank() && !it.equals(sourceBadge, ignoreCase = true) }
         ?: ""
 
+    val showTypeBadge = !isPlugin || resolved != null
     val isSeries = resolved?.isSeries ?: (data is Media.Tv)
     val typeLabel = if (isSeries) "SERIES" else "FILM"
 
@@ -107,15 +109,12 @@ fun FeedHeader(
     }
     val metaLine = remember(resolved, cached, baseGenres) {
         val tagList = resolved?.tags.orEmpty().filter { it.isNotBlank() }.take(4)
-        if (tagList.isNotEmpty()) {
-            tagList.joinToString("  •  ")
-        } else {
-            buildList {
-                (resolved?.year ?: cached?.year)?.let { add(it.toString()) }
-                resolved?.ratingText?.let { add("★ $it") }
-                if (baseGenres.isNotBlank()) add(baseGenres)
-            }.joinToString("  •  ")
-        }
+        if (tagList.isNotEmpty()) tagList.joinToString("  •  ")
+        else buildList {
+            (resolved?.year ?: cached?.year)?.let { add(it.toString()) }
+            resolved?.ratingText?.let { add("★ $it") }
+            if (baseGenres.isNotBlank()) add(baseGenres)
+        }.joinToString("  •  ")
     }
 
     var playFocused by remember { mutableStateOf(false) }
@@ -130,7 +129,7 @@ fun FeedHeader(
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xF008080A), Color(0xB308080A), Color.Transparent))))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent, Color.Black))))
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(0.65f).padding(start = 28.dp, bottom = 22.dp, end = 24.dp)) {
-                NetflixTypeBadge(typeLabel, sourceBadge)
+                if (showTypeBadge) NetflixTypeBadge(typeLabel, sourceBadge)
                 if (displayTitle.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
                     Text(displayTitle, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -192,7 +191,7 @@ fun FeedHeader(
                 Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                NetflixTypeBadge(typeLabel, sourceBadge)
+                if (showTypeBadge) NetflixTypeBadge(typeLabel, sourceBadge)
                 if (displayTitle.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
                     Text(displayTitle, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
