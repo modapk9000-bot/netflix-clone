@@ -50,6 +50,10 @@
             android:configChanges="uiMode|orientation|screenSize"
             android:exported="false" />
         <activity
+            android:name=".screens.PluginDetailsActivity"
+            android:configChanges="uiMode|orientation|screenSize"
+            android:exported="false" />
+        <activity
             android:name=".screens.SearchActivity"
             android:configChanges="uiMode|orientation|screenSize"
             android:exported="false" />
