@@ -49,10 +49,16 @@ object Coroutines {
     }
 
     fun runOnMainThread(work: () -> Unit) {
+        val safeWork = {
+            try {
+                work()
+            } catch (_: Throwable) {
+            }
+        }
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            work()
+            safeWork()
         } else {
-            Handler(Looper.getMainLooper()).post(work)
+            Handler(Looper.getMainLooper()).post(safeWork)
         }
     }
 }
@@ -161,18 +167,16 @@ class M3u8Helper {
 class JsUnpacker(private val packedJS: String?) {
     fun detect(): Boolean {
         val js = packedJS?.replace(" ", "") ?: return false
-        val p = Pattern.compile("eval\\(function\\(p,a,c,k,e,[rd]")
-        return p.matcher(js).find()
+        return Pattern.compile("eval\\(function\\(p,a,c,k,e,[rd]").matcher(js).find()
     }
 
     fun unpack(): String? {
         val js = packedJS ?: return null
         return try {
-            val p = Pattern.compile(
+            val m = Pattern.compile(
                 "\\}\\s*\\('(.*)',\\s*(.*?),\\s*(\\d+),\\s*'(.*?)'\\.split\\('\\|'\\)",
                 Pattern.DOTALL
-            )
-            val m = p.matcher(js)
+            ).matcher(js)
             if (!m.find()) return null
 
             val payload = m.group(1) ?: return null
@@ -183,17 +187,12 @@ class JsUnpacker(private val packedJS: String?) {
             if (symtab.size != count) return null
 
             val unbase = Unbaser(radix)
-            val wordPattern = Pattern.compile("\\b\\w+\\b")
-            val wordMatcher = wordPattern.matcher(payload)
+            val wordMatcher = Pattern.compile("\\b\\w+\\b").matcher(payload)
             val sb = StringBuffer()
             while (wordMatcher.find()) {
                 val word = wordMatcher.group(0) ?: ""
                 val idx = unbase.unbase(word)
-                val replacement = if (idx in symtab.indices && symtab[idx].isNotEmpty()) {
-                    symtab[idx]
-                } else {
-                    word
-                }
+                val replacement = if (idx in symtab.indices && symtab[idx].isNotEmpty()) symtab[idx] else word
                 wordMatcher.appendReplacement(sb, replacement.replace("$", "\\$"))
             }
             wordMatcher.appendTail(sb)
@@ -206,15 +205,11 @@ class JsUnpacker(private val packedJS: String?) {
     private class Unbaser(private val base: Int) {
         private val alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
         fun unbase(value: String): Int {
-            if (base in 2..36) {
-                return value.toIntOrNull(base) ?: 0
-            }
+            if (base in 2..36) return value.toIntOrNull(base) ?: 0
             var result = 0
             for (ch in value) {
                 val pos = alphabet.indexOf(ch)
-                if (pos >= 0) {
-                    result = result * base + pos
-                }
+                if (pos >= 0) result = result * base + pos
             }
             return result
         }
