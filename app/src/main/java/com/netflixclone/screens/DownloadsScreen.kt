@@ -1,5 +1,6 @@
 package com.netflixclone.screens
 
+import android.content.Intent
 import android.content.res.Configuration
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -57,6 +58,7 @@ fun DownloadsScreen() {
     }
 
     fun openSaved(e: SavedMediaEntry) { PluginRepository.ensureCachedItem(e.mediaId, e.title, e.url, e.apiName, e.posterUrl, e.isSeries); PluginDetailsActivity.start(act, e.mediaId, e.title, e.posterUrl) }
+    fun shareItem(title: String) { act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Watch $title on Netflix") }, "Share")) }
     fun openMedia(m: Media) {
         val (id, t, p) = when (m) { is Media.Movie -> Triple(m.id, m.title, m.posterPath); is Media.Tv -> Triple(m.id, m.name, m.posterPath); else -> Triple(0, "", null) }
         if (id != 0 && PluginRepository.isPluginMedia(id)) PluginDetailsActivity.start(act, id, t, p) else handleFeedItemClick(act, m)
@@ -75,57 +77,47 @@ fun DownloadsScreen() {
                         Icon(Icons.Filled.KeyboardArrowDown, "Switch Profile", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ProfileIconBtn({ TabSignals.openCast(act) }) { NetflixCastIcon() }
-                    ProfileIconBtn({ TabSignals.openOverlay("notifications") }) { NetflixBellIcon() }
-                    ProfileIconBtn({ TabSignals.openOverlay("settings") }) { Icon(Icons.Filled.Menu, "Settings", tint = Color.White, modifier = Modifier.size(23.dp)) }
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ProfileIconBtn({ TabSignals.openCast(act) }) { NetflixCastIcon(Modifier.size(21.dp)) }
+                    ProfileIconBtn({ TabSignals.openOverlay("downloads") }) { NetflixDownloadIcon(Modifier.size(20.dp)) }
+                    ProfileIconBtn({ TabSignals.openOverlay("notifications") }) { NetflixBellIcon(Modifier.size(20.dp)) }
+                    ProfileIconBtn({ TabSignals.openOverlay("settings") }) { Icon(Icons.Filled.Menu, "Settings", tint = Color.White, modifier = Modifier.size(22.dp)) }
                 }
             }
 
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 6.dp, bottom = 116.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
-                if (cwList.isNotEmpty()) {
-                    item(key = "cw_section") {
-                        Column(Modifier.fillMaxWidth()) {
-                            SectionHdr(padX, "Continue Watching", "See All") { seeAllTitle = "Continue Watching"; seeAllItems = cwList }
-                            LazyRow(contentPadding = PaddingValues(horizontal = padX), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(cwList, key = { "my_cw_${it.mediaId}" }) { item -> LandscapeResumeCard(item, { openSaved(item) }) { WatchHistoryStore.removeContinueWatching(act, item.mediaId); refreshAll() } }
-                            }
+                if (cwList.isNotEmpty()) item(key = "cw_section") {
+                    Column(Modifier.fillMaxWidth()) {
+                        SectionHdr(padX, "Continue Watching", "See All") { seeAllTitle = "Continue Watching"; seeAllItems = cwList }
+                        LazyRow(contentPadding = PaddingValues(horizontal = padX), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(cwList, key = { "my_cw_${it.mediaId}" }) { item -> LandscapeResumeCard(item, { openSaved(item) }, { shareItem(item.title) }) { WatchHistoryStore.removeContinueWatching(act, item.mediaId); refreshAll() } }
                         }
                     }
                 }
-                if (myList.isNotEmpty() || cwList.isEmpty()) {
-                    item(key = "ml_section") {
-                        Column(Modifier.fillMaxWidth()) {
-                            SectionHdr(padX, "My List", if (myList.isNotEmpty()) "See All" else null) { seeAllTitle = "My List"; seeAllItems = myList }
-                            if (myList.isEmpty()) Text("Tap + My List on any show or movie to keep track of it here.", color = Color(0xFF8C8C98), fontSize = 13.sp, modifier = Modifier.padding(horizontal = padX, vertical = 4.dp))
-                            else LazyRow(contentPadding = PaddingValues(horizontal = padX), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(myList, key = { "my_ml_${it.mediaId}" }) { item -> PosterTile(item.title, item.posterUrl, false) { openSaved(item) } }
-                            }
+                if (myList.isNotEmpty() || cwList.isEmpty()) item(key = "ml_section") {
+                    Column(Modifier.fillMaxWidth()) {
+                        SectionHdr(padX, "My List", if (myList.isNotEmpty()) "See All" else null) { seeAllTitle = "My List"; seeAllItems = myList }
+                        if (myList.isEmpty()) Text("Tap + My List on any show or movie to keep track of it here.", color = Color(0xFF8C8C98), fontSize = 13.sp, modifier = Modifier.padding(horizontal = padX, vertical = 4.dp))
+                        else LazyRow(contentPadding = PaddingValues(horizontal = padX), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(myList, key = { "my_ml_${it.mediaId}" }) { item -> PosterTile(item.title, item.posterUrl, false) { openSaved(item) } }
                         }
                     }
                 }
-                if (likedList.isNotEmpty()) {
-                    item(key = "liked_section") {
-                        Column(Modifier.fillMaxWidth()) {
-                            SectionHdr(padX, "TV Shows & Movies You Liked", "See All") { seeAllTitle = "Liked Shows & Movies"; seeAllItems = likedList }
-                            LazyRow(contentPadding = PaddingValues(horizontal = padX), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(likedList, key = { "my_lk_${it.mediaId}" }) { item ->
-                                    val loved = WatchHistoryStore.getRating(act, item.mediaId) == WatchHistoryStore.RATING_LOVE
-                                    PosterTile(item.title, item.posterUrl, loved) { openSaved(item) }
-                                }
-                            }
+                if (likedList.isNotEmpty()) item(key = "liked_section") {
+                    Column(Modifier.fillMaxWidth()) {
+                        SectionHdr(padX, "TV Shows & Movies You Liked", "See All") { seeAllTitle = "Liked Shows & Movies"; seeAllItems = likedList }
+                        LazyRow(contentPadding = PaddingValues(horizontal = padX), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(likedList, key = { "my_lk_${it.mediaId}" }) { item -> PosterTile(item.title, item.posterUrl, WatchHistoryStore.getRating(act, item.mediaId) == WatchHistoryStore.RATING_LOVE) { openSaved(item) } }
                         }
                     }
                 }
-                if (quickPicks.isNotEmpty()) {
-                    item(key = "picks_section") {
-                        Column(Modifier.fillMaxWidth()) {
-                            SectionHdr(padX, "Your Next Watch", null) {}
-                            LazyRow(contentPadding = PaddingValues(horizontal = padX), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(quickPicks, key = { "qp_${if (it is Media.Movie) it.id else if (it is Media.Tv) it.id else 0}" }) { m ->
-                                    val (t, p) = when (m) { is Media.Movie -> m.title to m.posterPath; is Media.Tv -> m.name to m.posterPath; else -> "" to null }
-                                    PosterTile(t, p, false) { openMedia(m) }
-                                }
+                if (quickPicks.isNotEmpty()) item(key = "picks_section") {
+                    Column(Modifier.fillMaxWidth()) {
+                        SectionHdr(padX, "Your Next Watch", null) {}
+                        LazyRow(contentPadding = PaddingValues(horizontal = padX), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(quickPicks, key = { "qp_${if (it is Media.Movie) it.id else if (it is Media.Tv) it.id else 0}" }) { m ->
+                                val (t, p) = when (m) { is Media.Movie -> m.title to m.posterPath; is Media.Tv -> m.name to m.posterPath; else -> "" to null }
+                                PosterTile(t, p, false) { openMedia(m) }
                             }
                         }
                     }
@@ -157,16 +149,14 @@ fun DownloadsScreen() {
 private fun SectionHdr(padX: Dp, title: String, trailing: String?, onTrailing: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = padX, vertical = 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Text(title, color = Color.White, fontSize = 17.5.sp, fontWeight = FontWeight.Bold)
-        if (!trailing.isNullOrBlank()) {
-            Row(Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onTrailing).padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(trailing, color = Color(0xFFD0D0DA), fontSize = 13.sp, fontWeight = FontWeight.Medium); Icon(Icons.Filled.KeyboardArrowRight, null, tint = Color(0xFFD0D0DA), modifier = Modifier.size(18.dp))
-            }
+        if (!trailing.isNullOrBlank()) Row(Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onTrailing).padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(trailing, color = Color(0xFFD0D0DA), fontSize = 13.sp, fontWeight = FontWeight.Medium); Icon(Icons.Filled.KeyboardArrowRight, null, tint = Color(0xFFD0D0DA), modifier = Modifier.size(18.dp))
         }
     }
 }
 
 @Composable
-private fun LandscapeResumeCard(item: SavedMediaEntry, onOpen: () -> Unit, onRemove: () -> Unit) {
+private fun LandscapeResumeCard(item: SavedMediaEntry, onOpen: () -> Unit, onShare: () -> Unit, onRemove: () -> Unit) {
     var foc by remember { mutableStateOf(false) }
     val backdrop = PluginRepository.toBackdropUrl(item.posterUrl) ?: item.posterUrl
     Column(Modifier.width(216.dp).graphicsLayer { val s = if (foc) 1.04f else 1f; scaleX = s; scaleY = s }.clip(RoundedCornerShape(10.dp)).background(Color(0xFF14141B)).border(if (foc) 2.dp else 0.5.dp, if (foc) Color.White else Color(0x20FFFFFF), RoundedCornerShape(10.dp)).onFocusChanged { foc = it.isFocused }.clickable(onClick = onOpen)) {
@@ -178,13 +168,13 @@ private fun LandscapeResumeCard(item: SavedMediaEntry, onOpen: () -> Unit, onRem
                 val left = if (item.durationMs > item.positionMs) "${((item.durationMs - item.positionMs) / 60_000L).coerceAtLeast(1L)}m left" else WatchHistoryStore.formatTime(item.positionMs)
                 Text(left, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
+            Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(26.dp).clip(CircleShape).clickable(onClick = onShare), Alignment.Center) { NetflixSharePlaneIcon(Modifier.size(17.dp)) }
             Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(24.dp).clip(CircleShape).background(Color(0xAA000000)).clickable(onClick = onRemove), Alignment.Center) { Icon(Icons.Filled.Close, "Remove", tint = Color.White, modifier = Modifier.size(13.dp)) }
             Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color(0x44FFFFFF))) { Box(Modifier.fillMaxHeight().fillMaxWidth(item.progress.coerceIn(0.04f, 1f)).background(Color(0xFFE50914))) }
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
             Text("Starts at ${WatchHistoryStore.formatTime(item.positionMs)}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            val sub = if (!item.episodeLabel.isNullOrBlank()) "${item.title}  |  ${item.episodeLabel}" else item.title
-            Text(sub, color = Color(0xFF9A9AA6), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            Text(if (!item.episodeLabel.isNullOrBlank()) "${item.title}  |  ${item.episodeLabel}" else item.title, color = Color(0xFF9A9AA6), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
         }
     }
 }
@@ -201,6 +191,5 @@ private fun PosterTile(title: String, posterUrl: String?, loved: Boolean, onClic
 @Composable
 private fun ProfileIconBtn(onClick: () -> Unit, content: @Composable () -> Unit) {
     var f by remember { mutableStateOf(false) }
-    Box(Modifier.size(38.dp).graphicsLayer { val s = if (f) 1.08f else 1f; scaleX = s; scaleY = s }.clip(CircleShape).background(if (f) Color(0x36FFFFFF) else Color.Transparent).border(if (f) 1.6.dp else 0.dp, if (f) Color.White else Color.Transparent, CircleShape).onFocusChanged { f = it.isFocused }.clickable(onClick = onClick), Alignment.Center) { content() }
+    Box(Modifier.size(36.dp).graphicsLayer { val s = if (f) 1.08f else 1f; scaleX = s; scaleY = s }.clip(CircleShape).background(if (f) Color(0x36FFFFFF) else Color.Transparent).border(if (f) 1.6.dp else 0.dp, if (f) Color.White else Color.Transparent, CircleShape).onFocusChanged { f = it.isFocused }.clickable(onClick = onClick), Alignment.Center) { content() }
 }
-
