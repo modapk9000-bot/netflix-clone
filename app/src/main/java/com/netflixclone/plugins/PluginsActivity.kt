@@ -1,34 +1,36 @@
 package com.netflixclone.plugins
 
 import android.content.res.Configuration
-import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class PluginsActivity : AppCompatActivity() {
@@ -36,12 +38,13 @@ class PluginsActivity : AppCompatActivity() {
     private lateinit var pm: PluginManager
     private var openedRepo by mutableStateOf<SavedRepo?>(null)
     private var repoItems by mutableStateOf<List<RepoPluginItem>>(emptyList())
-    private var showInstalled by mutableStateOf(false)
+    private var showProviderTest by mutableStateOf(false)
     private var showAddModal by mutableStateOf(false)
+    private var showDeleteAllModal by mutableStateOf(false)
+    private var showLangModal by mutableStateOf(false)
+    private var selectedLang by mutableStateOf<String?>(null)
     private var loadingMsg by mutableStateOf<String?>(null)
-    private val repoCache = mutableStateMapOf<String, List<RepoPluginItem>>()
-
-    private val pickCs3 = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) installUri(uri) }
+    private var statusBanner by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,7 +52,6 @@ class PluginsActivity : AppCompatActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.BLACK
-
         setContentView(ComposeView(this).apply { setContent { ExtensionsHost() } })
     }
 
@@ -58,116 +60,182 @@ class PluginsActivity : AppCompatActivity() {
         val cfg = LocalConfiguration.current
         val isTv = remember(cfg) { (cfg.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION || cfg.screenWidthDp > cfg.screenHeightDp }
         val padX = if (isTv) 28.dp else 16.dp
+        val keyboard = LocalSoftwareKeyboardController.current
+        val focus = LocalFocusManager.current
+
         val ver = pm.stateVersion
         val installed = remember(ver) { pm.getInstalledPlugins() }
         val repos = remember(ver) { pm.getSavedRepos() }
-        val activeProv = remember(ver) { pm.getSelectedProviderName() }
-        var query by remember(openedRepo, showInstalled) { mutableStateOf("") }
-        val q = query.trim().lowercase()
+        var query by remember(openedRepo, showProviderTest) { mutableStateOf("") }
+        var selCat by remember(openedRepo) { mutableStateOf("All") }
+        val repoListState = rememberLazyListState()
+        val fabExpanded by remember { derivedStateOf { repoListState.firstVisibleItemIndex == 0 && repoListState.firstVisibleItemScrollOffset < 24 } }
 
-        val dlCount = if (openedRepo != null) repoItems.count { pm.isRepoItemInstalled(it) } else installed.count { it.enabled }
-        val disCount = if (openedRepo != null) 0 else installed.count { !it.enabled }
-        val totAvail = if (openedRepo != null) repoItems.size else repos.sumOf { it.totalPlugins }
+        fun navigateBack() {
+            focus.clearFocus(); keyboard?.hide()
+            when {
+                showAddModal -> showAddModal = false
+                showDeleteAllModal -> showDeleteAllModal = false
+                showLangModal -> showLangModal = false
+                showProviderTest -> showProviderTest = false
+                openedRepo != null -> { openedRepo = null; repoItems = emptyList(); selectedLang = null }
+                query.isNotEmpty() -> query = ""
+                else -> finish()
+            }
+        }
+
+        BackHandler(enabled = showAddModal || showDeleteAllModal || showLangModal || showProviderTest || openedRepo != null || query.isNotEmpty()) {
+            navigateBack()
+        }
+
+        LaunchedEffect(statusBanner) {
+            if (statusBanner != null) { delay(3200L); statusBanner = null }
+        }
+
+        if (showProviderTest) {
+            Box(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
+                ProviderTestView(pm, padX) { showProviderTest = false }
+            }
+            return
+        }
+
+        val q = query.trim().lowercase()
+        val dlCount = if (openedRepo != null) repoItems.count { pm.isRepoItemInstalled(it) } else installed.count { it.enabled && !it.isUtility }
+        val disCount = if (openedRepo != null) 0 else installed.count { !it.enabled && !it.isUtility }
+        val totAvail = if (openedRepo != null) repoItems.size else repos.sumOf { pm.countDownloadedInRepo(it.url).second }
         val notDlCount = (totAvail - dlCount - disCount).coerceAtLeast(0)
+        val availLangs = remember(repoItems) { repoItems.mapNotNull { it.language?.trim()?.lowercase()?.takeIf { l -> l.isNotBlank() } }.distinct().sorted() }
 
         Box(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
             Column(Modifier.fillMaxSize()) {
                 ExtensionsTopBar(
-                    title = when { openedRepo != null -> openedRepo!!.name; showInstalled -> "Installed Plugins"; else -> "Extensions" },
-                    padX = padX, isRepoDetail = openedRepo != null, showInstalled = showInstalled, installedCount = installed.size,
-                    onBack = { when { openedRepo != null -> { openedRepo = null; repoItems = emptyList() }; showInstalled -> showInstalled = false; else -> finish() } },
-                    onDownloadAll = { repoItems.filterNot { pm.isRepoItemInstalled(it) }.forEach(::installItem) },
-                    onToggleInstalled = { showInstalled = !showInstalled },
-                    onPickCs3 = { pickCs3.launch(arrayOf("*/*")) }
+                    title = openedRepo?.name ?: "Extensions",
+                    padX = padX, isRepoDetail = openedRepo != null, langActive = selectedLang != null,
+                    onBack = ::navigateBack,
+                    onOpenLangFilter = { showLangModal = true },
+                    onDownloadAll = {
+                        val pending = repoItems.filterNot { pm.isRepoItemInstalled(it) }
+                        if (pending.isEmpty()) toast("All plugins already installed")
+                        else installBatch(pending)
+                    },
+                    onDeleteAllRepoPlugins = { showDeleteAllModal = true },
+                    onOpenProviderTest = { showProviderTest = true },
+                    onUpdateManual = ::runManualUpdate
                 )
-                ExtensionsSearchPill(padX, query) { query = it }
+
+                ExtensionsSearchBar(padX, query) { query = it }
+
+                if (openedRepo != null) CategoryFilterRow(padX, selCat) { selCat = it }
+
                 if (loadingMsg != null) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = padX, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                        Text(loadingMsg.orEmpty(), color = Color(0xFFB8B8C6), fontSize = 12.5.sp)
+                        Text(loadingMsg.orEmpty(), color = Color(0xFFD0D0DC), fontSize = 12.5.sp)
+                    }
+                }
+                statusBanner?.let { msg ->
+                    Box(Modifier.fillMaxWidth().padding(horizontal = padX, vertical = 4.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1A2820)).border(0.7.dp, Color(0x5546D369), RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(msg, color = Color(0xFF46D369), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
 
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when {
                         openedRepo != null -> {
-                            val shown = remember(repoItems, q) { if (q.isEmpty()) repoItems else repoItems.filter { it.name.lowercase().contains(q) || it.description.lowercase().contains(q) } }
-                            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = padX, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(shown, key = { "ri_${it.name}_${it.url}" }) { item ->
-                                    RepoPluginRow(item, pm.isRepoItemInstalled(item), { installItem(item) }) { pm.removeRepoItem(item); toast("Removed ${item.name}") }
+                            val shown = remember(repoItems, q, selCat, selectedLang) {
+                                repoItems.filter { item ->
+                                    val matchQ = q.isEmpty() || item.name.lowercase().contains(q) || item.description.lowercase().contains(q)
+                                    val matchLang = selectedLang == null || item.language.equals(selectedLang, true)
+                                    val matchCat = matchesCategory(item, selCat)
+                                    matchQ && matchLang && matchCat
                                 }
                             }
-                        }
-                        showInstalled -> {
-                            val shown = remember(installed, q) { if (q.isEmpty()) installed else installed.filter { it.name.lowercase().contains(q) } }
-                            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = padX, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                items(shown, key = { it.id }) { p ->
-                                    val active = p.enabled && !p.isUtility && p.name.equals(activeProv, true)
-                                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF14141C)).border(0.7.dp, if (active) Color(0x6646D369) else Color(0x20FFFFFF), RoundedCornerShape(12.dp)).clickable { if (p.enabled && !p.isUtility) { pm.setSelectedProviderName(p.name); toast("Active: ${p.name}") } }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Text(p.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                if (active) Text("ACTIVE", color = Color(0xFF46D369), fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0x2846D369)).padding(horizontal = 5.dp, vertical = 1.dp))
-                                            }
-                                            Text(if (p.isUtility) "Repository utility plugin" else p.mainUrl.ifBlank { p.className }, color = Color(0xFF8C8C98), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        if (!p.isUtility) Switch(p.enabled, { pm.setPluginEnabled(p.id, it) }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Color(0xFFE50914)))
-                                        Box(Modifier.size(34.dp).clip(CircleShape).clickable { pm.removePlugin(p.id); toast("Removed ${p.name}") }, Alignment.Center) { Icon(Icons.Outlined.Delete, "Remove", tint = Color(0xFF9A9AA8), modifier = Modifier.size(20.dp)) }
+                            if (shown.isEmpty() && loadingMsg == null) {
+                                Box(Modifier.fillMaxSize().padding(28.dp), Alignment.Center) {
+                                    Text("No matching plugins in this repository.", color = Color(0xFF9A9AA8), fontSize = 14.sp)
+                                }
+                            } else {
+                                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = padX, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    items(shown, key = { "ri_${it.name}_${it.url}" }) { item ->
+                                        val done = pm.isRepoItemInstalled(item)
+                                        val hasCfg = remember(ver, item.url, done) { done && pm.hasPluginSettings(item) }
+                                        RepoPluginCard(
+                                            item = item, isDone = done, hasSettings = hasCfg,
+                                            onSettings = { if (!pm.openPluginSettings(this@PluginsActivity, item)) toast("No settings available") },
+                                            onInstall = { installItem(item) },
+                                            onRemove = { pm.removeRepoItem(item); toast("Removed ${item.name}") }
+                                        )
                                     }
                                 }
                             }
                         }
                         repos.isEmpty() -> {
                             Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-                                Text("Add repositories to discover and install extensions.", color = Color(0xFFB8B8C6), fontSize = 15.sp, textAlign = TextAlign.Center)
-                                Spacer(Modifier.height(22.dp))
-                                Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable { showAddModal = true }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Icon(Icons.Filled.Add, null, tint = Color.White, modifier = Modifier.size(22.dp))
-                                    Text("Add repository", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                                }
+                                Text("Add a repository to discover and install extensions.", color = Color(0xFFB4B4C2), fontSize = 14.5.sp, textAlign = TextAlign.Center)
                             }
                         }
                         else -> {
                             val shown = remember(repos, q) { if (q.isEmpty()) repos else repos.filter { it.name.lowercase().contains(q) || it.description.lowercase().contains(q) } }
-                            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = padX, end = padX, top = 8.dp, bottom = 84.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            LazyColumn(state = repoListState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = padX, end = padX, top = 8.dp, bottom = 84.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(shown, key = { "sr_${it.url}" }) { repo ->
-                                    val list = repoCache[repo.url]
-                                    RepoListRow(repo, list?.count { pm.isRepoItemInstalled(it) } ?: 0, list?.size ?: repo.totalPlugins, { openRepo(repo) }) { pm.removeRepo(repo.url); repoCache.remove(repo.url) }
+                                    val (dl, tot) = remember(ver, repo.url) { pm.countDownloadedInRepo(repo.url) }
+                                    RepoListCard(repo, dl, tot, { openRepo(repo) }) { pm.removeRepo(repo.url); toast("Removed ${repo.name}") }
                                 }
                             }
                         }
                     }
 
-                    if (openedRepo == null && !showInstalled) {
-                        val compact = repos.size > 4
+                    if (openedRepo == null) {
                         Row(
                             Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 14.dp).height(50.dp)
-                                .clip(RoundedCornerShape(16.dp)).background(Color(0xFF1E1E28))
-                                .border(0.8.dp, Color(0x2EFFFFFF), RoundedCornerShape(16.dp))
-                                .clickable { showAddModal = true }.padding(horizontal = if (compact) 14.dp else 18.dp),
+                                .shadow(12.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFFE50914))
+                                .clickable { showAddModal = true }
+                                .padding(horizontal = if (fabExpanded) 18.dp else 14.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(Icons.Filled.Add, "Add repository", tint = Color.White, modifier = Modifier.size(22.dp))
-                            if (!compact) Text("Add repository", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                            AnimatedVisibility(visible = fabExpanded) {
+                                Text("Add repository", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
                 ExtensionsStatsBar(padX, dlCount, disCount, notDlCount)
             }
-            if (showAddModal) AddRepoModal({ showAddModal = false }, { showAddModal = false; addRepoInput(it) }) { showAddModal = false; pickCs3.launch(arrayOf("*/*")) }
+
+            if (showAddModal) AddRepoDialog({ showAddModal = false }) { raw -> showAddModal = false; addRepoInput(raw) }
+            if (showDeleteAllModal && openedRepo != null) {
+                DeleteConfirmDialog(
+                    title = "Delete Files",
+                    body = "Delete all installed plugins from ${openedRepo!!.name}?",
+                    onDismiss = { showDeleteAllModal = false },
+                    onConfirm = {
+                        showDeleteAllModal = false
+                        val n = pm.removeAllPluginsForRepo(openedRepo!!.url)
+                        toast(if (n > 0) "Deleted $n plugin(s)" else "No installed plugins in this repo")
+                    }
+                )
+            }
+            if (showLangModal) {
+                LanguagePickerDialog(availLangs, selectedLang, { showLangModal = false }) { lang -> selectedLang = lang; showLangModal = false }
+            }
+        }
+    }
+
+    private fun matchesCategory(item: RepoPluginItem, cat: String): Boolean {
+        if (cat == "All") return true
+        val t = item.tvTypes.joinToString(" ").lowercase()
+        return when (cat) {
+            "Movies" -> t.contains("movie")
+            "Shows" -> t.contains("tvseries") || t.contains("show")
+            "Anime" -> t.contains("anime") || t.contains("ova")
+            "Asian Drama" -> t.contains("asian") || t.contains("drama")
+            else -> t.isBlank() || (!t.contains("movie") && !t.contains("tvseries") && !t.contains("anime") && !t.contains("asian"))
         }
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-
-    private fun installUri(uri: Uri) {
-        loadingMsg = "Installing .cs3..."
-        lifecycleScope.launch {
-            val res = pm.installFromUri(uri); loadingMsg = null
-            res.onSuccess { l -> toast("Installed: ${l.joinToString { it.name }}") }
-                .onFailure { Toast.makeText(this@PluginsActivity, "Failed: ${it.message}", Toast.LENGTH_LONG).show() }
-        }
-    }
 
     private fun addRepoInput(raw: String) {
         val inp = raw.trim(); if (inp.isBlank()) { toast("Enter URL or Shortcode"); return }
@@ -176,19 +244,31 @@ class PluginsActivity : AppCompatActivity() {
             val res = pm.fetchRepoPlugins(inp); loadingMsg = null
             res.onSuccess { items ->
                 if (items.size == 1 && inp.endsWith(".cs3", true)) installItem(items.first())
-                else pm.getSavedRepos().lastOrNull()?.let { r -> repoCache[r.url] = items; toast("Added ${r.name}") }
+                else pm.getSavedRepos().lastOrNull()?.let { r -> statusBanner = "Added ${r.name} (${items.size} plugins)" }
             }.onFailure { Toast.makeText(this@PluginsActivity, "Repo error: ${it.message}", Toast.LENGTH_LONG).show() }
         }
     }
 
     private fun openRepo(repo: SavedRepo) {
-        openedRepo = repo
-        repoCache[repo.url]?.let { repoItems = it; return }
-        repoItems = emptyList(); loadingMsg = "Loading ${repo.name}..."
+        openedRepo = repo; selectedLang = null
+        val cached = pm.getCachedRepoItems(repo.url)
+        if (cached.isNotEmpty()) repoItems = cached else repoItems = emptyList()
+        loadingMsg = if (cached.isEmpty()) "Loading ${repo.name}..." else null
         lifecycleScope.launch {
             val res = pm.fetchRepoPlugins(repo.url); loadingMsg = null
-            res.onSuccess { items -> repoCache[repo.url] = items; if (openedRepo?.url == repo.url) repoItems = items }
-                .onFailure { Toast.makeText(this@PluginsActivity, "Error: ${it.message}", Toast.LENGTH_LONG).show() }
+            res.onSuccess { items -> if (openedRepo?.url == repo.url) repoItems = items }
+                .onFailure { if (cached.isEmpty()) Toast.makeText(this@PluginsActivity, "Error: ${it.message}", Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    private fun installBatch(items: List<RepoPluginItem>) {
+        lifecycleScope.launch {
+            var ok = 0
+            items.forEachIndexed { idx, item ->
+                loadingMsg = "Installing ${item.name} (${idx + 1}/${items.size})..."
+                if (pm.installSinglePluginFromUrl(item.url).isSuccess) ok++
+            }
+            loadingMsg = null; statusBanner = "Installed $ok of ${items.size} plugins"
         }
     }
 
@@ -200,13 +280,21 @@ class PluginsActivity : AppCompatActivity() {
             res.onSuccess { l ->
                 val added = pm.getSavedRepos().size - before
                 val err = PluginRepository.lastPluginError
-                val msg = when {
-                    added > 0 -> "Installed ${item.name} • Added $added repos!"
-                    !err.isNullOrBlank() && l.all { it.isUtility } -> "Installed ${item.name} (${err.take(60)})"
-                    else -> "Installed: ${l.joinToString { it.name }}"
+                when {
+                    added > 0 -> statusBanner = "Installed ${item.name} • Added $added repositories"
+                    !err.isNullOrBlank() && l.all { it.isUtility } -> Toast.makeText(this@PluginsActivity, "${item.name}: ${err.take(160)}", Toast.LENGTH_LONG).show()
+                    else -> statusBanner = "Installed ${l.joinToString { it.name }}"
                 }
-                toast(msg)
             }.onFailure { Toast.makeText(this@PluginsActivity, "${item.name}: ${it.message}", Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    private fun runManualUpdate() {
+        loadingMsg = "Checking plugin updates..."
+        lifecycleScope.launch {
+            val (updated, checked) = pm.updateAllInstalledPlugins()
+            loadingMsg = null
+            statusBanner = if (updated > 0) "Updated $updated plugins" else "All $checked plugins are up to date"
         }
     }
 }
