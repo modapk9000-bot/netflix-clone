@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -12,19 +14,26 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.netflixclone.screens.NetflixDownloadIcon
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun ExtensionsTopBar(
@@ -66,9 +75,16 @@ internal fun ExtensionsSearchPill(padX: Dp, query: String, onQuery: (String) -> 
     ) {
         Icon(Icons.Filled.Search, null, tint = Color(0xFF8C8C98), modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(10.dp))
-        Box(Modifier.weight(1f), Alignment.CenterStart) {
+        Box(Modifier.weight(1f).fillMaxHeight(), Alignment.CenterStart) {
             if (query.isEmpty()) Text("Search...", color = Color(0xFF8C8C98), fontSize = 15.sp)
-            BasicTextField(query, onQuery, singleLine = true, textStyle = TextStyle(color = Color.White, fontSize = 15.sp), cursorBrush = SolidColor(Color.White), modifier = Modifier.fillMaxWidth())
+            BasicTextField(
+                value = query,
+                onValueChange = onQuery,
+                singleLine = true,
+                textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+                cursorBrush = SolidColor(Color.White),
+                modifier = Modifier.fillMaxWidth()
+            )
         }
         if (query.isNotEmpty()) Icon(Icons.Filled.Close, "Clear", tint = Color(0xFF9A9AA8), modifier = Modifier.size(18.dp).clickable { onQuery("") })
     }
@@ -155,23 +171,64 @@ private fun StatLegend(color: Color, label: String) {
 @Composable
 internal fun AddRepoModal(onDismiss: () -> Unit, onSubmit: (String) -> Unit, onPickCs3: () -> Unit) {
     var input by remember { mutableStateOf("") }
-    Box(Modifier.fillMaxSize().background(Color(0xCC000000)).clickable(onClick = onDismiss), Alignment.Center) {
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(Unit) {
+        delay(120L)
+        runCatching { focusRequester.requestFocus() }
+        keyboard?.show()
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true, usePlatformDefaultWidth = false)
+    ) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 22.dp).clip(RoundedCornerShape(20.dp))
                 .background(Color(0xFF14141C)).border(0.8.dp, Color(0x28FFFFFF), RoundedCornerShape(20.dp))
-                .clickable(enabled = false) {}.padding(20.dp),
+                .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text("Add repository", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
-            Box(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF0B0B10)).border(1.2.dp, Color(0xAAFFFFFF), RoundedCornerShape(12.dp)).padding(horizontal = 14.dp), Alignment.CenterStart) {
-                if (input.isEmpty()) Text("Repository URL or Shortcode", color = Color(0xFF8C8C98), fontSize = 15.sp)
-                BasicTextField(input, { input = it }, singleLine = true, textStyle = TextStyle(color = Color.White, fontSize = 15.sp), cursorBrush = SolidColor(Color.White), modifier = Modifier.fillMaxWidth())
-            }
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                singleLine = true,
+                placeholder = { Text("Repository URL or Shortcode", color = Color(0xFF8C8C98), fontSize = 15.sp) },
+                textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+                shape = RoundedCornerShape(12.dp),
+                colors = TextFieldDefaults.outlinedTextFieldColors(
+                    textColor = Color.White,
+                    cursorColor = Color.White,
+                    focusedBorderColor = Color.White,
+                    unfocusedBorderColor = Color(0x88FFFFFF),
+                    placeholderColor = Color(0xFF8C8C98),
+                    backgroundColor = Color(0xFF0B0B10)
+                ),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = {
+                    keyboard?.hide()
+                    if (input.isNotBlank()) onSubmit(input)
+                }),
+                trailingIcon = if (input.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { input = "" }) {
+                            Icon(Icons.Filled.Close, "Clear", tint = Color(0xFF9A9AA8), modifier = Modifier.size(18.dp))
+                        }
+                    }
+                } else null,
+                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
+            )
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(22.dp)).background(Color(0xFF22222C)).clickable(onClick = onDismiss), Alignment.Center) {
                     Text("Cancel", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(22.dp)).background(Color.White).clickable { onSubmit(input) }, Alignment.Center) {
+                Box(
+                    Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(22.dp)).background(Color.White)
+                        .clickable { keyboard?.hide(); onSubmit(input) },
+                    Alignment.Center
+                ) {
                     Text("Add repository", color = Color.Black, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                 }
             }
