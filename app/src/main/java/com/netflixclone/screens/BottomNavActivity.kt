@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,11 +25,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -41,10 +44,7 @@ object TabSignals {
     var myNetflixTick by mutableStateOf(0)
     var activeTab by mutableStateOf(0)
     internal var switcher: ((Int) -> Unit)? = null
-
-    fun openTab(index: Int) {
-        switcher?.invoke(index)
-    }
+    fun openTab(index: Int) { switcher?.invoke(index) }
 }
 
 class BottomNavActivity : BaseActivity() {
@@ -70,10 +70,7 @@ class BottomNavActivity : BaseActivity() {
         setupUI()
     }
 
-    override fun onDestroy() {
-        TabSignals.switcher = null
-        super.onDestroy()
-    }
+    override fun onDestroy() { TabSignals.switcher = null; super.onDestroy() }
 
     private fun setupUI() {
         fm.beginTransaction().apply {
@@ -83,45 +80,27 @@ class BottomNavActivity : BaseActivity() {
         }.commit()
 
         binding.floatingNavBar.setContent {
-            FloatingNetflixNavBar(
-                selected = TabSignals.activeTab,
-                onSelect = { idx ->
-                    if (idx == 2) startActivity(Intent(this, SearchActivity::class.java))
-                    else selectTab(idx)
-                }
-            )
+            FloatingNetflixNavBar(TabSignals.activeTab) { idx ->
+                if (idx == 2) startActivity(Intent(this, SearchActivity::class.java)) else selectTab(idx)
+            }
         }
     }
 
     private fun selectTab(idx: Int) {
         val target = when (idx) {
             0 -> feedFragment
-            1 -> {
-                if (!fragmentFirstDisplay[1]) { fragmentFirstDisplay[1] = true; comingSoonFragment.onFirstDisplay() }
-                TabSignals.newHotTick++
-                comingSoonFragment
-            }
-            3 -> {
-                if (!fragmentFirstDisplay[2]) { fragmentFirstDisplay[2] = true; downloadsFragment.onFirstDisplay() }
-                TabSignals.myNetflixTick++
-                downloadsFragment
-            }
+            1 -> { if (!fragmentFirstDisplay[1]) { fragmentFirstDisplay[1] = true; comingSoonFragment.onFirstDisplay() }; TabSignals.newHotTick++; comingSoonFragment }
+            3 -> { if (!fragmentFirstDisplay[2]) { fragmentFirstDisplay[2] = true; downloadsFragment.onFirstDisplay() }; TabSignals.myNetflixTick++; downloadsFragment }
             else -> return
         }
-        if (activeFragment !== target) {
-            fm.beginTransaction().hide(activeFragment).show(target).commitAllowingStateLoss()
-            activeFragment = target
-        }
+        if (activeFragment !== target) { fm.beginTransaction().hide(activeFragment).show(target).commitAllowingStateLoss(); activeFragment = target }
         TabSignals.activeTab = idx
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             val focused = currentFocus
-            if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP &&
-                focused != null &&
-                isDescendantOf(focused, binding.floatingNavBar)
-            ) {
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP && focused != null && isDescendantOf(focused, binding.floatingNavBar)) {
                 if (binding.container.requestFocus(View.FOCUS_UP)) return true
             }
         }
@@ -130,123 +109,118 @@ class BottomNavActivity : BaseActivity() {
 
     private fun isDescendantOf(view: View, parent: ViewGroup): Boolean {
         var cur: View? = view
-        while (cur != null) {
-            if (cur === parent) return true
-            cur = cur.parent as? View
-        }
+        while (cur != null) { if (cur === parent) return true; cur = cur.parent as? View }
         return false
     }
 
     override fun onAttachFragment(fragment: Fragment) {}
-
-    fun onFeedFragmentViewCreated() {
-        if (!fragmentFirstDisplay[0]) {
-            fragmentFirstDisplay[0] = true
-            feedFragment.onFirstDisplay()
-        }
-    }
+    fun onFeedFragmentViewCreated() { if (!fragmentFirstDisplay[0]) { fragmentFirstDisplay[0] = true; feedFragment.onFirstDisplay() } }
 }
 
 @Composable
 private fun FloatingNetflixNavBar(selected: Int, onSelect: (Int) -> Unit) {
     val cfg = LocalConfiguration.current
-    val isTv = remember(cfg) {
-        (cfg.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION ||
-            cfg.screenWidthDp > cfg.screenHeightDp
-    }
+    val isTv = remember(cfg) { (cfg.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION || cfg.screenWidthDp > cfg.screenHeightDp }
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = if (isTv) 120.dp else 20.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
+        Modifier.fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000), Color(0xE8000000))))
+            .navigationBarsPadding().padding(horizontal = if (isTv) 120.dp else 22.dp, vertical = 10.dp),
+        Alignment.Center
     ) {
         Row(
-            modifier = Modifier
-                .then(if (isTv) Modifier.widthIn(max = 440.dp) else Modifier.fillMaxWidth())
-                .height(62.dp)
-                .shadow(16.dp, RoundedCornerShape(32.dp))
-                .clip(RoundedCornerShape(32.dp))
-                .background(Brush.verticalGradient(listOf(Color(0xEB22222B), Color(0xF2121218))))
-                .border(
-                    1.dp,
-                    Brush.verticalGradient(listOf(Color(0x40FFFFFF), Color(0x14FFFFFF))),
-                    RoundedCornerShape(32.dp)
-                )
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly
+            Modifier.then(if (isTv) Modifier.widthIn(max = 420.dp) else Modifier.fillMaxWidth())
+                .height(60.dp).shadow(18.dp, RoundedCornerShape(30.dp)).clip(RoundedCornerShape(30.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xE622222A), Color(0xF2121217))))
+                .border(0.8.dp, Brush.verticalGradient(listOf(Color(0x36FFFFFF), Color(0x10FFFFFF))), RoundedCornerShape(30.dp))
+                .padding(horizontal = 10.dp),
+            Arrangement.SpaceEvenly, Alignment.CenterVertically
         ) {
             NavPillItem("Home", selected == 0, { onSelect(0) }) { active ->
-                Icon(
-                    imageVector = if (active) Icons.Filled.Home else Icons.Outlined.Home,
-                    contentDescription = "Home",
-                    tint = if (active) Color.White else Color(0xFF9C9CA8),
-                    modifier = Modifier.size(23.dp)
-                )
+                Icon(if (active) Icons.Filled.Home else Icons.Outlined.Home, "Home", tint = if (active) Color.White else Color(0xFF8E8E9A), modifier = Modifier.size(22.dp))
             }
             NavPillItem("New & Hot", selected == 1, { onSelect(1) }) { active ->
-                val tint = if (active) Color.White else Color(0xFF9C9CA8)
-                Box(
-                    Modifier.size(21.dp).clip(RoundedCornerShape(5.dp))
-                        .background(if (active) Color.White else Color.Transparent)
-                        .border(1.6.dp, tint, RoundedCornerShape(5.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Filled.PlayArrow, "New & Hot", tint = if (active) Color.Black else tint, modifier = Modifier.size(14.dp))
+                val tint = if (active) Color.White else Color(0xFF8E8E9A)
+                Box(Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)).background(if (active) Color.White else Color.Transparent).border(1.5.dp, tint, RoundedCornerShape(5.dp)), Alignment.Center) {
+                    Icon(Icons.Filled.PlayArrow, "New & Hot", tint = if (active) Color.Black else tint, modifier = Modifier.size(13.dp))
                 }
             }
             NavPillItem("Search", selected == 2, { onSelect(2) }) { active ->
-                Icon(
-                    imageVector = Icons.Filled.Search,
-                    contentDescription = "Search",
-                    tint = if (active) Color.White else Color(0xFF9C9CA8),
-                    modifier = Modifier.size(23.dp)
-                )
+                Icon(Icons.Filled.Search, "Search", tint = if (active) Color.White else Color(0xFF8E8E9A), modifier = Modifier.size(22.dp))
             }
             NavPillItem("My Netflix", selected == 3, { onSelect(3) }) { active ->
-                Box(
-                    Modifier.size(22.dp).clip(RoundedCornerShape(5.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xFFE50914), Color(0xFF8B0000))))
-                        .border(if (active) 1.6.dp else 0.dp, if (active) Color.White else Color.Transparent, RoundedCornerShape(5.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("N", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
-                }
+                NetflixSmileAvatar(22.dp, Color(0xFF2B88D8), Color(0xFF145299), active)
             }
         }
     }
 }
 
 @Composable
-private fun RowScope.NavPillItem(
-    label: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    icon: @Composable (Boolean) -> Unit
-) {
-    var focused by remember { mutableStateOf(false) }
+private fun RowScope.NavPillItem(label: String, active: Boolean, onClick: () -> Unit, icon: @Composable (Boolean) -> Unit) {
+    var f by remember { mutableStateOf(false) }
     Column(
-        modifier = Modifier
-            .weight(1f)
-            .height(50.dp)
-            .graphicsLayer { val s = if (focused) 1.07f else 1f; scaleX = s; scaleY = s }
-            .clip(RoundedCornerShape(24.dp))
-            .background(if (active) Color(0x1EFFFFFF) else Color.Transparent)
-            .border(if (focused) 1.8.dp else 0.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(24.dp))
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        Modifier.weight(1f).height(48.dp).graphicsLayer { val s = if (f) 1.08f else 1f; scaleX = s; scaleY = s }
+            .clip(RoundedCornerShape(22.dp)).background(if (f) Color(0x26FFFFFF) else Color.Transparent)
+            .border(if (f) 1.6.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(22.dp))
+            .onFocusChanged { f = it.isFocused }.clickable(onClick = onClick),
+        Arrangement.Center, Alignment.CenterHorizontally
     ) {
-        icon(active)
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = label,
-            color = if (active) Color.White else Color(0xFF9C9CA8),
-            fontSize = 10.sp,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1
-        )
+        icon(active); Spacer(Modifier.height(3.dp))
+        Text(label, color = if (active) Color.White else Color(0xFF8E8E9A), fontSize = 10.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
     }
 }
+
+@Composable
+fun NetflixSmileAvatar(sizeDp: Dp, topColor: Color, botColor: Color, bordered: Boolean = false) {
+    Box(
+        Modifier.size(sizeDp).clip(RoundedCornerShape(if (sizeDp > 26.dp) 7.dp else 5.dp))
+            .background(Brush.linearGradient(listOf(topColor, botColor)))
+            .border(if (bordered) 1.5.dp else 0.dp, if (bordered) Color.White else Color.Transparent, RoundedCornerShape(if (sizeDp > 26.dp) 7.dp else 5.dp)),
+        Alignment.Center
+    ) {
+        Canvas(Modifier.fillMaxSize().padding(sizeDp * 0.18f)) {
+            drawCircle(Color.White, size.width * 0.11f, Offset(size.width * 0.28f, size.height * 0.34f))
+            drawCircle(Color.White, size.width * 0.11f, Offset(size.width * 0.72f, size.height * 0.34f))
+            drawArc(Color.White, 15f, 150f, false, Offset(size.width * 0.14f, size.height * 0.34f), Size(size.width * 0.72f, size.height * 0.44f), style = Stroke(size.width * 0.14f, cap = StrokeCap.Round))
+        }
+    }
+}
+
+@Composable
+fun NetflixCastIcon(modifier: Modifier = Modifier.size(22.dp)) {
+    Canvas(modifier) {
+        val sw = 1.7.dp.toPx(); val l = 2.dp.toPx(); val t = 3.dp.toPx(); val r = size.width - 2.dp.toPx(); val b = size.height - 3.dp.toPx()
+        val p = Path().apply {
+            moveTo(l, b - 8.dp.toPx()); lineTo(l, t); lineTo(r, t); lineTo(r, b); lineTo(l + 10.dp.toPx(), b)
+        }
+        drawPath(p, Color.White, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawCircle(Color.White, 1.3.dp.toPx(), Offset(l + 1.dp.toPx(), b - 1.dp.toPx()))
+        drawArc(Color.White, -90f, 90f, false, Offset(l - 4.dp.toPx(), b - 5.dp.toPx()), Size(9.dp.toPx(), 9.dp.toPx()), style = Stroke(sw, cap = StrokeCap.Round))
+        drawArc(Color.White, -90f, 90f, false, Offset(l - 7.5.dp.toPx(), b - 8.5.dp.toPx()), Size(16.dp.toPx(), 16.dp.toPx()), style = Stroke(sw, cap = StrokeCap.Round))
+    }
+}
+
+@Composable
+fun NetflixDownloadIcon(modifier: Modifier = Modifier.size(21.dp)) {
+    Canvas(modifier) {
+        val sw = 1.7.dp.toPx(); val mx = size.width / 2f
+        drawLine(Color.White, Offset(mx, 2.5.dp.toPx()), Offset(mx, size.height * 0.66f), sw, StrokeCap.Round)
+        drawLine(Color.White, Offset(mx - 4.2.dp.toPx(), size.height * 0.46f), Offset(mx, size.height * 0.67f), sw, StrokeCap.Round)
+        drawLine(Color.White, Offset(mx + 4.2.dp.toPx(), size.height * 0.46f), Offset(mx, size.height * 0.67f), sw, StrokeCap.Round)
+        drawLine(Color.White, Offset(3.dp.toPx(), size.height - 2.5.dp.toPx()), Offset(size.width - 3.dp.toPx(), size.height - 2.5.dp.toPx()), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+fun NetflixBellIcon(modifier: Modifier = Modifier.size(21.dp)) {
+    Canvas(modifier) {
+        val sw = 1.7.dp.toPx(); val mx = size.width / 2f
+        val p = Path().apply {
+            moveTo(mx - 5.2.dp.toPx(), size.height * 0.72f); lineTo(mx - 5.2.dp.toPx(), size.height * 0.42f)
+            cubicTo(mx - 5.2.dp.toPx(), size.height * 0.14f, mx + 5.2.dp.toPx(), size.height * 0.14f, mx + 5.2.dp.toPx(), size.height * 0.42f)
+            lineTo(mx + 5.2.dp.toPx(), size.height * 0.72f); lineTo(mx + 7.2.dp.toPx(), size.height * 0.78f); lineTo(mx - 7.2.dp.toPx(), size.height * 0.78f); close()
+        }
+        drawPath(p, Color.White, style = Stroke(sw, join = StrokeJoin.Round))
+        drawArc(Color.White, 0f, 180f, false, Offset(mx - 2.dp.toPx(), size.height * 0.72f), Size(4.dp.toPx(), 3.8.dp.toPx()), style = Stroke(sw, cap = StrokeCap.Round))
+    }
+}
+
