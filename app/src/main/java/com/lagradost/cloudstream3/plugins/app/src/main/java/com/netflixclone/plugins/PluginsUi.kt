@@ -2,6 +2,8 @@ package com.netflixclone.plugins
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -14,52 +16,54 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.netflixclone.screens.NetflixDownloadIcon
-import kotlinx.coroutines.delay
+
+internal val EXT_CATEGORIES = listOf("All", "Movies", "Shows", "Anime", "Asian Drama", "Others")
 
 @Composable
 internal fun ExtensionsTopBar(
-    title: String, padX: Dp, isRepoDetail: Boolean, showInstalled: Boolean, installedCount: Int,
-    onBack: () -> Unit, onDownloadAll: () -> Unit, onToggleInstalled: () -> Unit, onPickCs3: () -> Unit
+    title: String, padX: Dp, isRepoDetail: Boolean, langActive: Boolean,
+    onBack: () -> Unit, onOpenLangFilter: () -> Unit, onDownloadAll: () -> Unit,
+    onDeleteAllRepoPlugins: () -> Unit, onOpenProviderTest: () -> Unit, onUpdateManual: () -> Unit
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = padX), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-            Box(Modifier.size(38.dp).clip(CircleShape).clickable(onClick = onBack), Alignment.Center) {
-                Icon(Icons.Filled.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(22.dp))
-            }
-            Text(title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ExtIconBtn(onBack) { Icon(Icons.Filled.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(22.dp)) }
+            Text(title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (isRepoDetail) {
-            Box(Modifier.size(38.dp).clip(CircleShape).clickable(onClick = onDownloadAll), Alignment.Center) { NetflixDownloadIcon(Modifier.size(21.dp)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                ExtIconBtn(onOpenLangFilter) { GlobeIcon(if (langActive) Color(0xFFE50914) else Color.White) }
+                ExtIconBtn(onDownloadAll) { NetflixDownloadIcon(Modifier.size(20.dp)) }
+                ExtIconBtn(onDeleteAllRepoPlugins) { Icon(Icons.Outlined.Delete, "Delete all", tint = Color.White, modifier = Modifier.size(21.dp)) }
+            }
         } else {
             Box {
-                Box(Modifier.size(38.dp).clip(CircleShape).clickable { menu = true }, Alignment.Center) {
-                    Icon(Icons.Filled.MoreVert, "Menu", tint = Color.White, modifier = Modifier.size(22.dp))
-                }
-                DropdownMenu(menu, { menu = false }, modifier = Modifier.background(Color(0xFF1A1A24))) {
-                    DropdownMenuItem(onClick = { menu = false; onToggleInstalled() }) {
-                        Text(if (showInstalled) "Show Repositories" else "Installed Plugins ($installedCount)", color = Color.White, fontSize = 14.sp)
+                ExtIconBtn({ menu = true }) { Icon(Icons.Filled.MoreVert, "Menu", tint = Color.White, modifier = Modifier.size(22.dp)) }
+                DropdownMenu(menu, { menu = false }, modifier = Modifier.background(Color(0xFF181822))) {
+                    DropdownMenuItem(onClick = { menu = false; onOpenProviderTest() }) {
+                        Text("Provider test", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     }
-                    DropdownMenuItem(onClick = { menu = false; onPickCs3() }) { Text("Install local .cs3 file", color = Color.White, fontSize = 14.sp) }
+                    DropdownMenuItem(onClick = { menu = false; onUpdateManual() }) {
+                        Text("Update plugins manually", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
         }
@@ -67,74 +71,124 @@ internal fun ExtensionsTopBar(
 }
 
 @Composable
-internal fun ExtensionsSearchPill(padX: Dp, query: String, onQuery: (String) -> Unit) {
+internal fun ExtensionsSearchBar(padX: Dp, query: String, onQuery: (String) -> Unit) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    var focused by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = padX, vertical = 6.dp).height(46.dp)
-            .clip(RoundedCornerShape(24.dp)).background(Color(0xFF14141A)).padding(horizontal = 16.dp),
+        Modifier.fillMaxWidth().padding(horizontal = padX, vertical = 6.dp).height(44.dp)
+            .clip(RoundedCornerShape(12.dp)).background(Color(0xFF1C1C24))
+            .border(0.8.dp, if (focused) Color(0x66FFFFFF) else Color(0x28FFFFFF), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(Icons.Filled.Search, null, tint = Color(0xFF8C8C98), modifier = Modifier.size(20.dp))
+        if (focused || query.isNotEmpty()) {
+            Icon(
+                Icons.Filled.ArrowBack, "Close search", tint = Color.White,
+                modifier = Modifier.size(20.dp).clickable { onQuery(""); focus.clearFocus(); keyboard?.hide() }
+            )
+        } else {
+            Icon(Icons.Filled.Search, null, tint = Color(0xFF9A9AA8), modifier = Modifier.size(20.dp))
+        }
         Spacer(Modifier.width(10.dp))
         Box(Modifier.weight(1f).fillMaxHeight(), Alignment.CenterStart) {
-            if (query.isEmpty()) Text("Search...", color = Color(0xFF8C8C98), fontSize = 15.sp)
+            if (query.isEmpty()) Text("Search repositories & plugins...", color = Color(0xFF8C8C98), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(
-                value = query,
-                onValueChange = onQuery,
-                singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
-                cursorBrush = SolidColor(Color.White),
-                modifier = Modifier.fillMaxWidth()
+                value = query, onValueChange = onQuery, singleLine = true,
+                textStyle = TextStyle(color = Color.White, fontSize = 14.5.sp),
+                cursorBrush = SolidColor(Color(0xFFE50914)),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); keyboard?.hide() }),
+                modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
             )
         }
-        if (query.isNotEmpty()) Icon(Icons.Filled.Close, "Clear", tint = Color(0xFF9A9AA8), modifier = Modifier.size(18.dp).clickable { onQuery("") })
+        if (query.isNotEmpty()) Icon(Icons.Filled.Close, "Clear", tint = Color(0xFFB8B8C2), modifier = Modifier.size(19.dp).clickable { onQuery("") })
     }
 }
 
 @Composable
-internal fun RepoListRow(repo: SavedRepo, dlCount: Int, totCount: Int, onOpen: () -> Unit, onRemove: () -> Unit) {
+internal fun CategoryFilterRow(padX: Dp, selected: String, onSelect: (String) -> Unit) {
+    LazyRow(contentPadding = PaddingValues(horizontal = padX, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(EXT_CATEGORIES) { cat ->
+            val sel = cat == selected; var f by remember { mutableStateOf(false) }
+            Box(
+                Modifier.height(34.dp).graphicsLayer { val s = if (f) 1.06f else 1f; scaleX = s; scaleY = s }
+                    .clip(RoundedCornerShape(50))
+                    .background(if (sel) Color.White else Color(0x28FFFFFF))
+                    .border(if (f) 1.6.dp else 0.8.dp, if (f) Color.White else Color(0x36FFFFFF), RoundedCornerShape(50))
+                    .onFocusChanged { f = it.isFocused }.clickable { onSelect(cat) }.padding(horizontal = 14.dp),
+                Alignment.Center
+            ) { Text(cat, color = if (sel) Color.Black else Color.White, fontSize = 12.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold) }
+        }
+    }
+}
+
+@Composable
+internal fun RepoListCard(repo: SavedRepo, dlCount: Int, totCount: Int, onOpen: () -> Unit, onRemove: () -> Unit) {
     var f by remember { mutableStateOf(false) }
+    val hasErr = !repo.loadError.isNullOrBlank()
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (f) Color(0xFF1C1C26) else Color.Transparent)
-            .border(if (f) 1.5.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(12.dp))
-            .onFocusChanged { f = it.isFocused }.clickable(onClick = onOpen).padding(vertical = 6.dp, horizontal = 4.dp),
+        Modifier.fillMaxWidth().graphicsLayer { val s = if (f) 1.02f else 1f; scaleX = s; scaleY = s }
+            .clip(RoundedCornerShape(14.dp)).background(Color(0xFF14141C))
+            .border(if (f) 1.8.dp else 0.7.dp, if (f) Color.White else if (hasErr) Color(0x55F59E0B) else Color(0x22FFFFFF), RoundedCornerShape(14.dp))
+            .onFocusChanged { f = it.isFocused }.clickable(onClick = onOpen).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(40.dp).clip(CircleShape).background(Color(0xFF181822)), Alignment.Center) {
+        Box(Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1D1D28)), Alignment.Center) {
             if (!repo.iconUrl.isNullOrBlank()) AsyncImage(repo.iconUrl, repo.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            else Icon(Icons.Filled.Build, null, tint = Color(0xFFD0D0DC), modifier = Modifier.size(20.dp))
+            else Icon(if (hasErr) Icons.Filled.Warning else Icons.Filled.Build, null, tint = if (hasErr) Color(0xFFF59E0B) else Color(0xFFE50914), modifier = Modifier.size(21.dp))
         }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(repo.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("Downloaded: $dlCount/$totCount", color = Color(0xFF9A9AA8), fontSize = 12.5.sp, modifier = Modifier.padding(top = 2.dp))
-            if (repo.description.isNotBlank()) Text(repo.description, color = Color(0xFF8C8C98), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(repo.name, color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (hasErr) Icon(Icons.Filled.Warning, "Error", tint = Color(0xFFF59E0B), modifier = Modifier.size(15.dp))
+            }
+            val subCount = if (totCount > 0) "Downloaded: $dlCount / $totCount" else if (dlCount > 0) "Downloaded: $dlCount" else "Tap to browse plugins"
+            Text(subCount, color = if (dlCount > 0) Color(0xFF46D369) else Color(0xFF9A9AA8), fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 2.dp))
+            val desc = if (hasErr) "Load issue: ${repo.loadError}" else repo.description
+            if (desc.isNotBlank()) Text(desc, color = if (hasErr) Color(0xFFF59E0B) else Color(0xFF8C8C98), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
         }
-        Box(Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onRemove), Alignment.Center) {
-            Icon(Icons.Outlined.Delete, "Remove Repo", tint = Color.White, modifier = Modifier.size(21.dp))
-        }
+        ExtIconBtn(onRemove) { Icon(Icons.Outlined.Delete, "Remove Repo", tint = Color(0xFFB4B4C2), modifier = Modifier.size(20.dp)) }
     }
 }
 
 @Composable
-internal fun RepoPluginRow(item: RepoPluginItem, isDone: Boolean, onInstall: () -> Unit, onRemove: () -> Unit) {
+internal fun RepoPluginCard(
+    item: RepoPluginItem, isDone: Boolean, hasSettings: Boolean,
+    onSettings: () -> Unit, onInstall: () -> Unit, onRemove: () -> Unit
+) {
     var f by remember { mutableStateOf(false) }
+    val meta = remember(item, isDone) {
+        buildList {
+            item.language?.takeIf { it.isNotBlank() }?.let { add(it.uppercase()) }
+            add("v${item.version}")
+            if (item.fileSize > 0L) add("${(item.fileSize / 1024L).coerceAtLeast(1L)} kB")
+            if (isDone) add("Installed")
+        }.joinToString("  •  ")
+    }
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (f) Color(0xFF1E1E28) else Color.Transparent)
-            .border(if (f) 1.5.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(12.dp))
-            .onFocusChanged { f = it.isFocused }.clickable { if (isDone) onRemove() else onInstall() }.padding(vertical = 8.dp, horizontal = 4.dp),
+        Modifier.fillMaxWidth().graphicsLayer { val s = if (f) 1.02f else 1f; scaleX = s; scaleY = s }
+            .clip(RoundedCornerShape(14.dp)).background(Color(0xFF14141C))
+            .border(if (f) 1.8.dp else 0.7.dp, if (f) Color.White else if (isDone) Color(0x4446D369) else Color(0x22FFFFFF), RoundedCornerShape(14.dp))
+            .onFocusChanged { f = it.isFocused }.clickable { if (isDone) onRemove() else onInstall() }.padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF181822)), Alignment.Center) {
-            Icon(Icons.Filled.Star, null, tint = if (isDone) Color(0xFF46D369) else Color(0xFFB8B8C6), modifier = Modifier.size(20.dp))
+        Box(Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1D1D28)), Alignment.Center) {
+            if (!item.iconUrl.isNullOrBlank()) AsyncImage(item.iconUrl, item.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            else Icon(Icons.Filled.Star, null, tint = if (isDone) Color(0xFF46D369) else Color(0xFFB8B8C6), modifier = Modifier.size(20.dp))
         }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(item.name, color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("v${item.version}" + if (isDone) "  •  Installed" else "", color = if (isDone) Color(0xFF46D369) else Color(0xFF9A9AA8), fontSize = 12.sp)
-            if (item.description.isNotBlank()) Text(item.description, color = Color(0xFF8C8C98), fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f).padding(end = 6.dp)) {
+            Text(item.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(meta, color = if (isDone) Color(0xFF46D369) else Color(0xFF9A9AA8), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            if (item.description.isNotBlank()) Text(item.description, color = Color(0xFF8C8C98), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
         }
-        Box(Modifier.size(38.dp).clip(CircleShape).clickable { if (isDone) onRemove() else onInstall() }, Alignment.Center) {
-            if (isDone) Icon(Icons.Outlined.Delete, "Remove", tint = Color.White, modifier = Modifier.size(22.dp))
+        if (isDone && hasSettings) {
+            ExtIconBtn(onSettings) { Icon(Icons.Filled.Settings, "Plugin settings", tint = Color.White, modifier = Modifier.size(20.dp)) }
+        }
+        ExtIconBtn({ if (isDone) onRemove() else onInstall() }) {
+            if (isDone) Icon(Icons.Outlined.Delete, "Remove", tint = Color(0xFFE50914), modifier = Modifier.size(21.dp))
             else NetflixDownloadIcon(Modifier.size(20.dp))
         }
     }
@@ -142,20 +196,18 @@ internal fun RepoPluginRow(item: RepoPluginItem, isDone: Boolean, onInstall: () 
 
 @Composable
 internal fun ExtensionsStatsBar(padX: Dp, dlCount: Int, disCount: Int, notDlCount: Int) {
-    Column(Modifier.fillMaxWidth().background(Color(0xFF0A0A0F)).padding(horizontal = padX, vertical = 10.dp)) {
-        Text("Extensions", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(6.dp))
+    Column(Modifier.fillMaxWidth().background(Color(0xFF0A0A0F)).border(0.5.dp, Color(0x1EFFFFFF)).padding(horizontal = padX, vertical = 10.dp)) {
         val sum = (dlCount + disCount + notDlCount).coerceAtLeast(1)
-        Row(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFF3E3E48))) {
-            if (dlCount > 0) Box(Modifier.fillMaxHeight().weight(dlCount.toFloat() / sum).background(Color.White))
-            if (disCount > 0) Box(Modifier.fillMaxHeight().weight(disCount.toFloat() / sum).background(Color(0xFF3B82F6)))
-            if (notDlCount > 0) Box(Modifier.fillMaxHeight().weight(notDlCount.toFloat() / sum).background(Color(0xFF6E6E78)))
+        Row(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFF282834))) {
+            if (dlCount > 0) Box(Modifier.fillMaxHeight().weight(dlCount.toFloat() / sum).background(Color(0xFFE50914)))
+            if (disCount > 0) Box(Modifier.fillMaxHeight().weight(disCount.toFloat() / sum).background(Color(0xFFF59E0B)))
+            if (notDlCount > 0) Box(Modifier.fillMaxHeight().weight(notDlCount.toFloat() / sum).background(Color(0xFF484856)))
         }
-        Spacer(Modifier.height(6.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            StatLegend(Color.White, "Downloaded: $dlCount")
-            StatLegend(Color(0xFF3B82F6), "Disabled: $disCount")
-            StatLegend(Color(0xFF7A7A86), "Not downloaded: $notDlCount")
+        Spacer(Modifier.height(7.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            StatLegend(Color(0xFFE50914), "Downloaded: $dlCount")
+            StatLegend(Color(0xFFF59E0B), "Disabled: $disCount")
+            StatLegend(Color(0xFF6E6E7C), "Available: $notDlCount")
         }
     }
 }
@@ -163,76 +215,29 @@ internal fun ExtensionsStatsBar(padX: Dp, dlCount: Int, disCount: Int, notDlCoun
 @Composable
 private fun StatLegend(color: Color, label: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(color))
+        Box(Modifier.size(8.dp).clip(CircleShape).background(color))
         Text(label, color = Color(0xFFB8B8C6), fontSize = 11.5.sp, maxLines = 1)
     }
 }
 
 @Composable
-internal fun AddRepoModal(onDismiss: () -> Unit, onSubmit: (String) -> Unit, onPickCs3: () -> Unit) {
-    var input by remember { mutableStateOf("") }
-    val focusRequester = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
+internal fun ExtIconBtn(onClick: () -> Unit, content: @Composable () -> Unit) {
+    var f by remember { mutableStateOf(false) }
+    Box(
+        Modifier.size(38.dp).graphicsLayer { val s = if (f) 1.08f else 1f; scaleX = s; scaleY = s }
+            .clip(CircleShape).background(if (f) Color(0x36FFFFFF) else Color.Transparent)
+            .border(if (f) 1.6.dp else 0.dp, if (f) Color.White else Color.Transparent, CircleShape)
+            .onFocusChanged { f = it.isFocused }.clickable(onClick = onClick),
+        Alignment.Center
+    ) { content() }
+}
 
-    LaunchedEffect(Unit) {
-        delay(120L)
-        runCatching { focusRequester.requestFocus() }
-        keyboard?.show()
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true, usePlatformDefaultWidth = false)
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 22.dp).clip(RoundedCornerShape(20.dp))
-                .background(Color(0xFF14141C)).border(0.8.dp, Color(0x28FFFFFF), RoundedCornerShape(20.dp))
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Text("Add repository", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                singleLine = true,
-                placeholder = { Text("Repository URL or Shortcode", color = Color(0xFF8C8C98), fontSize = 15.sp) },
-                textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
-                shape = RoundedCornerShape(12.dp),
-                colors = TextFieldDefaults.outlinedTextFieldColors(
-                    textColor = Color.White,
-                    cursorColor = Color.White,
-                    focusedBorderColor = Color.White,
-                    unfocusedBorderColor = Color(0x88FFFFFF),
-                    placeholderColor = Color(0xFF8C8C98),
-                    backgroundColor = Color(0xFF0B0B10)
-                ),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = {
-                    keyboard?.hide()
-                    if (input.isNotBlank()) onSubmit(input)
-                }),
-                trailingIcon = if (input.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { input = "" }) {
-                            Icon(Icons.Filled.Close, "Clear", tint = Color(0xFF9A9AA8), modifier = Modifier.size(18.dp))
-                        }
-                    }
-                } else null,
-                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
-            )
-            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(22.dp)).background(Color(0xFF22222C)).clickable(onClick = onDismiss), Alignment.Center) {
-                    Text("Cancel", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Box(
-                    Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(22.dp)).background(Color.White)
-                        .clickable { keyboard?.hide(); onSubmit(input) },
-                    Alignment.Center
-                ) {
-                    Text("Add repository", color = Color.Black, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-            Text("Or install a local .cs3 file", color = Color(0xFF9A9AA8), fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().clickable(onClick = onPickCs3).padding(top = 2.dp))
-        }
+@Composable
+private fun GlobeIcon(tint: Color) {
+    Canvas(Modifier.size(20.dp)) {
+        val sw = 1.6.dp.toPx(); val r = size.minDimension / 2f - sw
+        drawCircle(tint, r, center, style = Stroke(sw))
+        drawOval(tint, Offset(center.x - r * 0.45f, center.y - r), Size(r * 0.9f, r * 2f), style = Stroke(sw))
+        drawLine(tint, Offset(center.x - r, center.y), Offset(center.x + r, center.y), sw)
     }
 }
