@@ -2,9 +2,12 @@ package com.netflixclone.plugins
 
 import android.app.Activity
 import android.content.Context
-import androidx.compose.runtime.*
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.utils.*
+import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.netflixclone.data.FeedItem
 import com.netflixclone.data_models.Media
 import kotlinx.coroutines.*
@@ -26,7 +29,7 @@ data class ResolvedPluginContent(
 object PluginRepository {
     private const val CRASH_PREFS = "nightflix_crash_guard"
     private const val META_PREFS = "nightflix_quick_meta_v1"
-    private const val HOME_TTL_MS = 10 * 60 * 1000L
+    private const val HOME_TTL_MS = 600_000L
 
     @Volatile private var appCtx: Context? = null
     @Volatile var lastPluginError: String? = null
@@ -113,7 +116,7 @@ object PluginRepository {
 
         val prefs = ctx.getSharedPreferences(CRASH_PREFS, 0)
         val crash = prefs.getString("last_crash", null); val blk = prefs.getString("blocked_provider", null)
-        if (!crash.isNullOrBlank() && (blk == "__ANY__" || (!blk.isNullOrBlank() && blk.equals(target, true)))) { lastPluginError = "Crash in ${target ?: "plugin"}:\n$crash"; return@withContext emptyList() }
+        if (!crash.isNullOrBlank() && (blk == "__ANY__" || (!blk.isNullOrBlank() && blk.equals(target, true)))) { lastPluginError = "Crash:\n$crash"; return@withContext emptyList() }
 
         lastProv = target
         val all = try { mgr.getActiveApis() } catch (t: Throwable) { lastPluginError = "Init: ${t.message}"; return@withContext emptyList() }
@@ -130,7 +133,7 @@ object PluginRepository {
             } }.awaitAll().flatten()
         }
 
-        if (rows.isEmpty()) { lastPluginError = errs.firstOrNull() ?: "${apis.firstOrNull()?.name ?: "Plugin"} returned 0 items"; return@withContext emptyList() }
+        if (rows.isEmpty()) { lastPluginError = errs.firstOrNull() ?: "0 items"; return@withContext emptyList() }
         lastPluginError = null; prefs.edit().clear().apply()
         val hero = rows.flatMap { it.data }.firstOrNull { when (it) { is Media.Movie -> !it.posterPath.isNullOrBlank(); is Media.Tv -> !it.posterPath.isNullOrBlank(); else -> false } } ?: rows.first().data.firstOrNull()
         val res = buildList { if (hero != null) add(FeedItem.Header(hero)); addAll(rows) }
@@ -144,7 +147,7 @@ object PluginRepository {
         val ctx = ctxOrNull(context) ?: return@withContext emptyList()
         val all = PluginManager.getInstance(ctx).getActiveApis()
         val apis = if (!providerName.isNullOrBlank()) all.filter { it.name.equals(providerName, true) } else all.take(8)
-        supervisorScope { apis.map { api -> async { try { withTimeoutOrNull(12_000L) { api.search(q) }.orEmpty().mapNotNull { mapItem(api, it) } } catch (t: Throwable) { lastPluginError = "${api.name}: ${(t.cause ?: t).message}"; emptyList() } } }.awaitAll().flatten().distinctBy(::idOf) }
+        supervisorScope { apis.map { api -> async { try { withTimeoutOrNull(12_000L) { api.search(q) }.orEmpty().mapNotNull { mapItem(api, it) } } catch (t: Throwable) { lastPluginError = (t.cause ?: t).message; emptyList() } } }.awaitAll().flatten().distinctBy(::idOf) }
     }
 
     suspend fun loadMediaDetails(context: Context, mediaId: Int, priority: Boolean = true): Result<ResolvedPluginContent> {
@@ -175,7 +178,7 @@ object PluginRepository {
                     to = false; r
                 }
                 if (l != null) { val c = buildRes(api, item, l); detailsCache[item.id] = c; saveMeta(ctx, item.id, c); withContext(Dispatchers.Main) { metaVersion++ }; return Result.success(c) }
-                err = if (to) "Timed out loading ${item.apiName}" else "Empty details"
+                err = if (to) "Timed out" else "Empty details"
             } catch (ce: CancellationException) { throw ce } catch (t: Throwable) { err = (t.cause ?: t).message ?: "Load failed" }
             delay(250L)
         }
@@ -202,7 +205,7 @@ object PluginRepository {
             lastSubtitles = subs.distinctBy { it.url }
             if (links.isEmpty() && (dataUrl.contains(".m3u8", true) || dataUrl.contains(".mp4", true))) links.add(ExtractorLink(api.name, "Direct", dataUrl, isM3u8 = dataUrl.contains(".m3u8", true)))
             val ok = links.filter { it.url.startsWith("http", true) && it.type != ExtractorLinkType.TORRENT && it.type != ExtractorLinkType.MAGNET && !it.url.endsWith(".torrent", true) }.distinctBy { it.url }.sortedByDescending { it.quality }
-            if (ok.isEmpty()) return@withContext Result.failure(IllegalStateException("No stream found"))
+            if (ok.isEmpty()) return@withContext Result.failure(IllegalStateException("No stream"))
             val f = ok.first(); lastStreamHeaders = buildMap { putAll(f.headers); if (f.referer.isNotBlank() && !containsKey("Referer")) put("Referer", f.referer) }
             Result.success(ok)
         } catch (t: Throwable) { Result.failure(IllegalStateException((t.cause ?: t).message ?: "Stream error")) }
