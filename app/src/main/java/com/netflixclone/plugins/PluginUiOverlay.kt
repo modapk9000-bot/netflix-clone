@@ -1,27 +1,20 @@
 package com.netflixclone.plugins
 
 import android.app.AlertDialog
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.Icon
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.ripple.rememberRipple
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
@@ -69,6 +62,25 @@ fun handleFeedItemClick(activity: FragmentActivity, media: Media) {
     }
 }
 
+fun showProviderPickerDialog(
+    activity: FragmentActivity,
+    providers: List<String>,
+    selectedProvider: String?,
+    onProviderSelected: (String) -> Unit
+) {
+    val labels = providers.map { name ->
+        if (name.equals(selectedProvider, ignoreCase = true)) "$name  ✓" else name
+    } + "Manage Extensions..."
+    AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        .setTitle("Switch Source")
+        .setItems(labels.toTypedArray()) { _, which ->
+            if (which == providers.size) activity.startActivity(Intent(activity, PluginsActivity::class.java))
+            else providers.getOrNull(which)?.let(onProviderSelected)
+        }
+        .setNegativeButton("Cancel", null)
+        .show()
+}
+
 @Composable
 fun BoxScope.PluginFeedOverlay(
     activity: FragmentActivity,
@@ -79,92 +91,41 @@ fun BoxScope.PluginFeedOverlay(
     selectedProvider: String?,
     onProviderSelected: (String) -> Unit
 ) {
-    var switcherFocused by remember { mutableStateOf(false) }
-
     if (isLoading && providers.isNotEmpty()) {
         Row(
             modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = if (isTv) 36.dp else 16.dp, bottom = 18.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xDD181822))
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 14.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color(0xE014141C))
+                .border(0.6.dp, Color(0x28FFFFFF), RoundedCornerShape(20.dp))
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             CircularProgressIndicator(modifier = Modifier.size(14.dp), color = Color(0xFFE50914), strokeWidth = 2.dp)
-            Text("Loading ${selectedProvider ?: "plugin"}...", color = Color.White, fontSize = 12.sp)
+            Text("Loading ${selectedProvider ?: "catalog"}...", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         }
     } else if (!errorMessage.isNullOrBlank()) {
         Row(
             modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = if (isTv) 36.dp else 16.dp, bottom = 18.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 14.dp)
+                .clip(RoundedCornerShape(20.dp))
                 .background(Color(0xEE2B1418))
-                .border(1.dp, Color(0xFFE50914), RoundedCornerShape(14.dp))
+                .border(1.dp, Color(0xFFE50914), RoundedCornerShape(20.dp))
                 .clickable {
                     AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                        .setTitle("Plugin Load Details")
+                        .setTitle("Source Error")
                         .setMessage(errorMessage)
                         .setPositiveButton("Close", null)
                         .show()
                 }
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Plugin Error (Tap to view)", color = Color(0xFFFF8A8A), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        }
-    }
-
-    if (providers.isNotEmpty()) {
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = if (isTv) 36.dp else 16.dp, bottom = 16.dp)
-                .height(44.dp)
-                .graphicsLayer {
-                    val scale = if (switcherFocused) 1.06f else 1f
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xF01C1C26))
-                .border(
-                    width = if (switcherFocused) 2.dp else 1.dp,
-                    color = if (switcherFocused) Color.White else Color.White.copy(alpha = 0.22f),
-                    shape = RoundedCornerShape(14.dp)
-                )
-                .onFocusChanged { switcherFocused = it.isFocused }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = if (isTv) null else rememberRipple(bounded = true),
-                    onClick = {
-                        val labels = providers.map { name ->
-                            if (name.equals(selectedProvider, ignoreCase = true)) "$name (Active)" else name
-                        }.toTypedArray()
-                        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                            .setTitle("Select Source Provider")
-                            .setItems(labels) { _, which ->
-                                providers.getOrNull(which)?.let(onProviderSelected)
-                            }
-                            .setNegativeButton("Cancel", null)
-                            .show()
-                    }
-                )
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(Icons.Filled.List, contentDescription = "Switch Provider", tint = Color.White, modifier = Modifier.size(18.dp))
-            Text(
-                text = selectedProvider ?: providers.first(),
-                color = Color.White,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Text("Source Error (Tap to view)", color = Color(0xFFFF8A8A), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
+
