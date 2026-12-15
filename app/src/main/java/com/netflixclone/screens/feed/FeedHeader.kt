@@ -76,8 +76,8 @@ fun FeedHeader(
     LaunchedEffect(mediaId) {
         if (isPlugin && quick == null) {
             PluginRepository.getQuickMeta(context, mediaId)?.let { quick = it; return@LaunchedEffect }
-            PluginRepository.loadMediaDetails(context, mediaId, false).onSuccess {
-                quick = QuickMediaMeta(it.title, it.year, it.isSeries, it.ratingText, it.tags, it.posterUrl, it.backdropUrl)
+            PluginRepository.loadMediaDetails(context, mediaId, true).onSuccess {
+                quick = QuickMediaMeta(it.title, it.year, it.isSeries, it.ratingText, it.tags, it.posterUrl, it.backdropUrl, it.plot)
             }
         }
     }
@@ -97,8 +97,9 @@ fun FeedHeader(
 
     val baseGenres = when (data) { is Media.Movie -> getGenresText(data.genreIds).orEmpty(); is Media.Tv -> getGenresText(data.genreIds).orEmpty(); else -> "" }
     val metaLine = remember(quick, cached, baseGenres) {
-        val tags = quick?.tags.orEmpty().filter { it.isNotBlank() }.take(3)
-        if (tags.isNotEmpty()) tags.joinToString("  •  ")
+        val rawTags = quick?.tags.orEmpty().map { it.trim() }.filter { it.isNotBlank() }
+        val shortTags = rawTags.filter { it.length <= 20 }.ifEmpty { rawTags }.take(2)
+        if (shortTags.isNotEmpty()) shortTags.joinToString("  •  ")
         else buildList { (quick?.year ?: cached?.year)?.let { add("$it") }; quick?.ratingText?.let { add("★ $it") }; if (baseGenres.isNotBlank()) add(baseGenres) }.joinToString("  •  ")
     }
 
@@ -111,7 +112,7 @@ fun FeedHeader(
 
     if (isTv) {
         Box(Modifier.fillMaxWidth().height(320.dp).background(Brush.verticalGradient(listOf(ambient, Color.Black)))) {
-            AsyncImage(imgReq, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            AsyncImage(imgReq, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.35f))
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xF008080A), Color(0xAE08080A), Color.Transparent))))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(ambient.copy(0.55f), Color.Transparent, Color.Black))))
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(0.68f).padding(start = 28.dp, bottom = 22.dp, end = 24.dp)) {
@@ -138,7 +139,7 @@ fun FeedHeader(
         return
     }
 
-    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(ambient, ambientMid, Color.Black))).padding(top = statusTop + 106.dp, start = 20.dp, end = 20.dp, bottom = 18.dp)) {
+    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(ambient, ambientMid, Color.Black))).padding(top = statusTop + 104.dp, start = 20.dp, end = 20.dp, bottom = 18.dp)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(0.71f).shadow(18.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
                 .border(0.8.dp, Brush.verticalGradient(listOf(Color(0x38FFFFFF), Color(0x12FFFFFF))), RoundedCornerShape(16.dp))
@@ -146,7 +147,7 @@ fun FeedHeader(
         ) {
             AsyncImage(imgReq, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             Image(painterResource(R.drawable.ic_netflix_short_logo), null, Modifier.align(Alignment.TopStart).padding(12.dp).size(22.dp))
-            Box(Modifier.fillMaxWidth().fillMaxHeight(0.54f).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, ambientMid.copy(0.68f), Color(0xE80A0A10), Color(0xF508080C)))))
+            Box(Modifier.fillMaxWidth().fillMaxHeight(0.56f).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB80A0A10), Color(0xF508080C), Color(0xFF08080C)))))
             Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (title.isNotBlank()) Text(title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black, letterSpacing = 0.4.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (metaLine.isNotBlank()) { Spacer(Modifier.height(6.dp)); Text(metaLine, color = Color(0xFFE6E8F0), fontSize = 12.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis) }
