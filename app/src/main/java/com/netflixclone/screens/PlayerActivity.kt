@@ -15,6 +15,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.*
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -44,8 +45,8 @@ class PlayerActivity : AppCompatActivity() {
     private var resumeInit = false
 
     private var mediaId = 0
-    private var mediaTitle = "Nightflix"
-    private var baseTitle = "Nightflix"
+    private var mediaTitle = "Netflix"
+    private var baseTitle = "Netflix"
     private var epLabel: String? = null
     private var posterUrl: String? = null
     private var isSeries = false
@@ -66,7 +67,7 @@ class PlayerActivity : AppCompatActivity() {
         hideSystemUi()
 
         streamUrl = intent.getStringExtra(EXTRA_STREAM_URL).orEmpty().trim()
-        mediaTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Nightflix" }
+        mediaTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Netflix" }
         baseTitle = mediaTitle.replace(EP_SUFFIX_REGEX, "").trim().ifBlank { mediaTitle }
         mediaId = intent.getIntExtra(EXTRA_MEDIA_ID, 0)
         epLabel = intent.getStringExtra(EXTRA_EPISODE_LABEL)?.takeIf { it.isNotBlank() }
@@ -167,11 +168,13 @@ class PlayerActivity : AppCompatActivity() {
 
         val http = DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
         if (hdrs.isNotEmpty()) http.setDefaultRequestProperties(hdrs)
+        val dsFactory = DefaultDataSource.Factory(this, http)
 
-        val player = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(http))
+        val player = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(15000, 30000, 2500, 5000).build()).build()
 
-        val hls = url.contains("m3u8", true)
+        val isLocal = url.startsWith("file://", true) || url.startsWith("content://", true)
+        val hls = !isLocal && url.contains("m3u8", true)
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(st: Int) {
                 binding.loadingSpinner.visibility = if (st == Player.STATE_BUFFERING || switching) View.VISIBLE else View.GONE
@@ -180,7 +183,7 @@ class PlayerActivity : AppCompatActivity() {
             override fun onIsPlayingChanged(playing: Boolean) { if (!playing && player.playbackState == Player.STATE_READY) saveProgress(player, false) }
             override fun onPlayerError(err: PlaybackException) {
                 val cErr = err.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED || err.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
-                if (!hls && !triedHls && cErr) { triedHls = true; player.setMediaItem(buildMediaItem(url, true)); player.prepare(); player.play(); return }
+                if (!isLocal && !hls && !triedHls && cErr) { triedHls = true; player.setMediaItem(buildMediaItem(url, true)); player.prepare(); player.play(); return }
                 binding.loadingSpinner.visibility = View.GONE
                 val d = err.cause?.message?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
                 Toast.makeText(this@PlayerActivity, "Playback error: ${err.errorCodeName}$d", Toast.LENGTH_LONG).show()
