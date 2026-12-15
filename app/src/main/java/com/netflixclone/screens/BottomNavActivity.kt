@@ -25,7 +25,6 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
@@ -168,34 +167,13 @@ private fun FloatingNetflixNavBar(selected: Int, onSelect: (Int) -> Unit) {
             Arrangement.SpaceEvenly, Alignment.CenterVertically
         ) {
             NavPillItem("Home", selected == 0, { onSelect(0) }) { active -> Icon(if (active) Icons.Filled.Home else Icons.Outlined.Home, "Home", tint = if (active) Color.White else Color(0xFF8E8E9A), modifier = Modifier.size(22.dp)) }
-            NavPillItem("Clips", selected == 1, { onSelect(1) }) { active -> NetflixClipsNavIcon(active) }
+            NavPillItem("New & Hot", selected == 1, { onSelect(1) }) { active ->
+                val tint = if (active) Color.White else Color(0xFF8E8E9A)
+                Box(Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)).background(if (active) Color.White else Color.Transparent).border(1.5.dp, tint, RoundedCornerShape(5.dp)), Alignment.Center) { Icon(Icons.Filled.PlayArrow, "New & Hot", tint = if (active) Color.Black else tint, modifier = Modifier.size(13.dp)) }
+            }
             NavPillItem("Search", selected == 2, { onSelect(2) }) { active -> Icon(Icons.Filled.Search, "Search", tint = if (active) Color.White else Color(0xFF8E8E9A), modifier = Modifier.size(22.dp)) }
             NavPillItem("My Netflix", selected == 3, { onSelect(3) }) { active -> ProfileAvatarBox(activeProfile, 22.dp, active) }
         }
-    }
-}
-
-@Composable
-private fun NetflixClipsNavIcon(active: Boolean) {
-    val tint = if (active) Color.White else Color(0xFF8E8E9A)
-    Box(Modifier.size(22.dp), Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            val sw = 1.6.dp.toPx()
-            drawRoundRect(
-                color = if (active) Color.White else Color.Transparent,
-                topLeft = Offset(3.5.dp.toPx(), 1.5.dp.toPx()),
-                size = Size(size.width - 7.dp.toPx(), size.height - 3.dp.toPx()),
-                cornerRadius = CornerRadius(4.dp.toPx())
-            )
-            drawRoundRect(
-                color = tint,
-                topLeft = Offset(3.5.dp.toPx(), 1.5.dp.toPx()),
-                size = Size(size.width - 7.dp.toPx(), size.height - 3.dp.toPx()),
-                cornerRadius = CornerRadius(4.dp.toPx()),
-                style = Stroke(sw)
-            )
-        }
-        Icon(Icons.Filled.PlayArrow, "Clips", tint = if (active) Color.Black else tint, modifier = Modifier.size(13.dp))
     }
 }
 
