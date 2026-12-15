@@ -27,7 +27,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -44,17 +43,15 @@ import coil.compose.AsyncImage
 import com.netflixclone.data.FeedItem
 import com.netflixclone.data_models.Media
 import com.netflixclone.plugins.*
-import com.netflixclone.screens.PluginDetailsActivity
-import com.netflixclone.screens.SearchActivity
-import com.netflixclone.screens.TabSignals
+import com.netflixclone.screens.*
 
-private data class HotTab(val id: String, val icon: String, val label: String)
+private data class HotTab(val id: String, val label: String)
 
 private val HOT_TABS = listOf(
-    HotTab("watching", "🔥", "Everyone's Watching"),
-    HotTab("top_movies", "🏆", "Top 10 Movies"),
-    HotTab("top_tv", "📺", "Top 10 TV Shows"),
-    HotTab("trending", "🍿", "Trending Now")
+    HotTab("watching", "Everyone's Watching"),
+    HotTab("top_movies", "Top 10 Movies"),
+    HotTab("top_tv", "Top 10 Shows"),
+    HotTab("trending", "Trending Now")
 )
 
 private val TV_HINTS = listOf("series", "show", "tv", "drama", "korean", "anime", "special", "season", "original")
@@ -67,12 +64,7 @@ fun UpcomingScreen() {
     val cfg = LocalConfiguration.current
     val isTv = remember(cfg) { (cfg.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION || cfg.screenWidthDp > cfg.screenHeightDp }
     val density = LocalDensity.current
-    val statusTop = remember(isTv, density) {
-        if (isTv) 8.dp else {
-            val id = act.resources.getIdentifier("status_bar_height", "dimen", "android")
-            with(density) { if (id > 0) act.resources.getDimensionPixelSize(id).toDp() else 28.dp }
-        }
-    }
+    val statusTop = remember(isTv, density) { if (isTv) 8.dp else { val id = act.resources.getIdentifier("status_bar_height", "dimen", "android"); with(density) { if (id > 0) act.resources.getDimensionPixelSize(id).toDp() else 28.dp } } }
 
     val tabTick = TabSignals.newHotTick
     var activeTab by remember { mutableStateOf(HOT_TABS.first().id) }
@@ -103,8 +95,7 @@ fun UpcomingScreen() {
     }
 
     val isTop10 = activeTab == "top_movies" || activeTab == "top_tv"
-    val curTab = HOT_TABS.first { it.id == activeTab }
-    val padX = if (isTv) 24.dp else 14.dp
+    val padX = if (isTv) 24.dp else 16.dp
 
     fun openDetails(m: Media) {
         val (id, t, p) = mediaTriple(m)
@@ -112,35 +103,33 @@ fun UpcomingScreen() {
     }
 
     Column(Modifier.fillMaxSize().background(Color.Black).padding(top = statusTop)) {
-        Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = padX), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(54.dp).padding(horizontal = padX), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Text("New & Hot", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                TopIconBtn(Icons.Filled.Add, "Plugins") { act.startActivity(Intent(act, PluginsActivity::class.java)) }
-                TopIconBtn(Icons.Filled.Search, "Search") { act.startActivity(Intent(act, SearchActivity::class.java)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                HotIconBtn({ TabSignals.openCast(act) }) { NetflixCastIcon() }
+                HotIconBtn({ TabSignals.openOverlay("downloads") }) { NetflixDownloadIcon() }
+                HotIconBtn({ act.startActivity(Intent(act, SearchActivity::class.java)) }) { Icon(Icons.Filled.Search, "Search", tint = Color.White, modifier = Modifier.size(22.dp)) }
             }
         }
 
         LazyRow(contentPadding = PaddingValues(horizontal = padX, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(HOT_TABS) { _, tab ->
+            itemsIndexed(HOT_TABS) { idx, tab ->
                 val sel = activeTab == tab.id; var foc by remember { mutableStateOf(false) }
-                Row(
-                    Modifier.height(34.dp).graphicsLayer { val s = if (foc) 1.06f else 1f; scaleX = s; scaleY = s }
-                        .clip(RoundedCornerShape(20.dp)).background(if (sel) Color.White else Color.Transparent)
-                        .border(if (foc) 2.dp else 1.dp, if (foc || sel) Color.White else Color(0x63FFFFFF), RoundedCornerShape(20.dp))
-                        .onFocusChanged { foc = it.isFocused }.clickable { activeTab = tab.id }.padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Text(tab.icon, fontSize = 13.sp)
-                    Text(tab.label, color = if (sel) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
+                val shape = RoundedCornerShape(if (idx == 0 || idx == HOT_TABS.lastIndex) 50 else 30)
+                Box(
+                    Modifier.height(36.dp).graphicsLayer { val s = if (foc) 1.06f else 1f; scaleX = s; scaleY = s }
+                        .clip(shape).background(if (sel) Color.White else Color(0x28FFFFFF))
+                        .border(if (foc) 1.8.dp else 0.8.dp, if (foc) Color.White else Color(0x36FFFFFF), shape)
+                        .onFocusChanged { foc = it.isFocused }.clickable { activeTab = tab.id }.padding(horizontal = 15.dp),
+                    Alignment.Center
+                ) { Text(tab.label, color = if (sel) Color.Black else Color.White, fontSize = 13.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold) }
             }
         }
 
         when {
             loading && items.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.5.dp) }
-            items.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) { Text("Enable a plugin to browse New & Hot.", color = Color(0xFF9A9AA6), fontSize = 14.sp) }
-            else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = padX, end = padX, top = 8.dp, bottom = 84.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                item(key = "sec_hdr") { Text("${curTab.icon}  ${curTab.label}", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 2.dp)) }
+            items.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) { Text("Loading Netflix catalog...", color = Color(0xFF9A9AA6), fontSize = 14.sp) }
+            else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = padX, end = padX, top = 8.dp, bottom = 114.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 if (isTv) {
                     itemsIndexed(items.chunked(2), key = { idx, _ -> "tv_${activeTab}_$idx" }) { rIdx, pair ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -164,31 +153,28 @@ fun UpcomingScreen() {
 private fun NewHotCard(act: FragmentActivity, media: Media, rowLabel: String, rank: Int?, listVer: Int, onPlay: () -> Unit, onOpen: () -> Unit, onToggle: () -> Unit) {
     val (id, rawTitle, rawPoster) = mediaTriple(media)
     val cached = remember(id) { PluginRepository.getCachedItem(id) }
-    val quick = remember(id) { if (id != 0) PluginRepository.getQuickMeta(act, id) else null }
+    val metaVer = PluginRepository.metaVersion
+    val quick = remember(id, metaVer) { if (id != 0) PluginRepository.getQuickMeta(act, id) else null }
     val apiName = cached?.apiName?.takeIf { it.isNotBlank() }
     val title = quick?.title?.takeIf { it.isNotBlank() } ?: rawTitle.takeIf { it.isNotBlank() && !it.equals(apiName, true) } ?: rowLabel
-    val poster = quick?.backdropUrl ?: quick?.posterUrl ?: rawPoster
+    val backdrop = quick?.backdropUrl ?: PluginRepository.toBackdropUrl(rawPoster) ?: rawPoster
     val isSeries = quick?.isSeries ?: (media is Media.Tv)
     val inList = remember(id, listVer) { WatchHistoryStore.isInMyList(act, id) }
     var cardF by remember { mutableStateOf(false) }
 
     Column(
         Modifier.fillMaxWidth().graphicsLayer { val s = if (cardF) 1.02f else 1f; scaleX = s; scaleY = s }
-            .clip(RoundedCornerShape(10.dp)).background(Color(0xFF0C0C10))
-            .border(if (cardF) 2.dp else 1.dp, if (cardF) Color.White else Color(0x36FFFFFF), RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp)).background(Color(0xFF101016))
+            .border(if (cardF) 2.dp else 0.7.dp, if (cardF) Color.White else Color(0x28FFFFFF), RoundedCornerShape(12.dp))
             .onFocusChanged { cardF = it.isFocused }.clickable(onClick = onOpen)
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF16161E))) {
-            AsyncImage(poster, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x33000000), Color.Transparent, Color(0xCC0C0C10)))))
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF181822))) {
+            AsyncImage(backdrop, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x22000000), Color.Transparent, Color(0xCC101016)))))
             if (rank != null) {
                 Box(Modifier.align(Alignment.TopStart).padding(10.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFFE50914)).padding(horizontal = 8.dp, vertical = 3.dp)) {
                     Text("TOP $rank", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
                 }
-            }
-            Row(Modifier.align(Alignment.TopEnd).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                apiName?.let { Text(it, color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xAA000000)).padding(horizontal = 6.dp, vertical = 2.dp)) }
-                Text("HD", color = Color(0xDDFFFFFF), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xAA000000)).padding(horizontal = 6.dp, vertical = 2.dp))
             }
         }
 
@@ -199,7 +185,7 @@ private fun NewHotCard(act: FragmentActivity, media: Media, rowLabel: String, ra
                 Text("  •  $rowLabel", color = Color(0xFF9A9AA6), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-            quick?.tags?.take(4)?.takeIf { it.isNotEmpty() }?.let { Text(it.joinToString("  •  "), color = Color(0xFFB8B8C2), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp)) }
+            quick?.tags?.take(3)?.takeIf { it.isNotEmpty() }?.let { Text(it.joinToString("  •  "), color = Color(0xFFB8B8C2), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp)) }
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 var playF by remember { mutableStateOf(false) }; var listF by remember { mutableStateOf(false) }
@@ -211,8 +197,8 @@ private fun NewHotCard(act: FragmentActivity, media: Media, rowLabel: String, ra
                 ) { Icon(Icons.Filled.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(20.dp)); Text(" Play", color = Color.Black, fontSize = 13.5.sp, fontWeight = FontWeight.Bold) }
                 Row(
                     Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(6.dp))
-                        .background(if (inList) Color(0xFF1F2B22) else Color(0xFF23232C))
-                        .border(if (listF) 2.dp else 1.dp, if (listF) Color.White else if (inList) Color(0xFF46D369) else Color(0x33FFFFFF), RoundedCornerShape(6.dp))
+                        .background(if (inList) Color(0xFF1F2B22) else Color(0x2EFFFFFF))
+                        .border(if (listF) 2.dp else 0.dp, if (listF) Color.White else Color.Transparent, RoundedCornerShape(6.dp))
                         .onFocusChanged { listF = it.isFocused }.clickable {
                             WatchHistoryStore.toggleMyList(act, SavedMediaEntry(id, title, cached?.url.orEmpty(), apiName.orEmpty(), quick?.posterUrl ?: rawPoster, isSeries)); onToggle()
                         },
@@ -224,17 +210,10 @@ private fun NewHotCard(act: FragmentActivity, media: Media, rowLabel: String, ra
 }
 
 @Composable
-private fun TopIconBtn(icon: ImageVector, desc: String, onClick: () -> Unit) {
+private fun HotIconBtn(onClick: () -> Unit, content: @Composable () -> Unit) {
     var f by remember { mutableStateOf(false) }
-    Box(
-        Modifier.size(36.dp).graphicsLayer { val s = if (f) 1.08f else 1f; scaleX = s; scaleY = s }
-            .clip(CircleShape).background(if (f) Color(0x44FFFFFF) else Color(0xFF181820))
-            .border(if (f) 2.dp else 0.dp, if (f) Color.White else Color.Transparent, CircleShape)
-            .onFocusChanged { f = it.isFocused }.clickable(onClick = onClick),
-        Alignment.Center
-    ) { Icon(icon, desc, tint = Color.White, modifier = Modifier.size(20.dp)) }
+    Box(Modifier.size(38.dp).graphicsLayer { val s = if (f) 1.08f else 1f; scaleX = s; scaleY = s }.clip(CircleShape).background(if (f) Color(0x36FFFFFF) else Color.Transparent).border(if (f) 1.6.dp else 0.dp, if (f) Color.White else Color.Transparent, CircleShape).onFocusChanged { f = it.isFocused }.clickable(onClick = onClick), Alignment.Center) { content() }
 }
 
 private fun mediaId(m: Media) = when (m) { is Media.Movie -> m.id; is Media.Tv -> m.id; is Media.Person -> m.id }
 private fun mediaTriple(m: Media) = when (m) { is Media.Movie -> Triple(m.id, m.title, m.posterPath); is Media.Tv -> Triple(m.id, m.name, m.posterPath); is Media.Person -> Triple(m.id, m.name, null) }
-
