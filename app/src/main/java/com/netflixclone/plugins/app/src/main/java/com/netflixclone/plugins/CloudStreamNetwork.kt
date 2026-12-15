@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import com.lagradost.cloudstream3.app as csApp
 import okhttp3.Cache
 import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -25,6 +28,7 @@ object CloudStreamNetwork {
     private const val KEY_DNS = "dns_provider_v1"
     private const val KEY_JSDELIVR = "jsdelivr_proxy_v1"
     private val GH_RAW = Regex("^https://raw\\.githubusercontent\\.com/([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/(.*)$")
+    private val gson = Gson()
 
     val DNS_NAMES = listOf("Off (System DNS)", "Cloudflare (1.1.1.1)", "Google (8.8.8.8)", "AdGuard DNS", "Quad9 DNS")
 
@@ -35,6 +39,25 @@ object CloudStreamNetwork {
     @Volatile private var cachedClient: OkHttpClient? = null
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun repoCacheFile(ctx: Context, repoUrl: String): File {
+        val dir = File(ctx.applicationContext.filesDir, "repo_cache").apply { if (!exists()) mkdirs() }
+        return File(dir, "repo_${repoUrl.lowercase().hashCode()}.json")
+    }
+
+    fun getCachedRepoItems(ctx: Context, repoUrl: String): List<RepoPluginItem> {
+        val f = repoCacheFile(ctx, repoUrl); if (!f.exists()) return emptyList()
+        return runCatching {
+            gson.fromJson<List<RepoPluginItem>>(f.readText(), object : TypeToken<List<RepoPluginItem>>() {}.type) ?: emptyList()
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCachedRepoItems(ctx: Context, repoUrl: String, items: List<RepoPluginItem>) {
+        runCatching { repoCacheFile(ctx, repoUrl).writeText(gson.toJson(items)) }
+    }
+
+    fun deleteCachedRepoItems(ctx: Context, repoUrl: String) {
+        runCatching { repoCacheFile(ctx, repoUrl).delete() }
+    }
 
     fun init(context: Context) {
         val ctx = context.applicationContext
@@ -114,7 +137,12 @@ object CloudStreamNetwork {
             val u = o.optString("url").trim(); if (!u.endsWith(".cs3", true)) return null
             val fb = u.substringAfterLast('/').substringBeforeLast('.')
             val n = o.optString("name").ifBlank { o.optString("internalName").ifBlank { fb } }
-            return RepoPluginItem(n, o.optString("description", ""), u, o.optInt("version", 1), o.optInt("status", 1))
+            val typesArr = o.optJSONArray("tvTypes")
+            val types = if (typesArr != null) List(typesArr.length()) { typesArr.optString(it) }.filter { it.isNotBlank() } else emptyList()
+            val icon = o.optString("iconUrl").trim().ifBlank { null }?.replace("%size%", "128")
+            val lang = o.optString("language").trim().ifBlank { null }
+            val size = o.optLong("fileSize", 0L)
+            return RepoPluginItem(n, o.optString("description", ""), u, o.optInt("version", 1), o.optInt("status", 1), icon, lang, size, types)
         }
         if (t.startsWith("[")) {
             val arr = JSONArray(t)
@@ -160,12 +188,7 @@ object CloudStreamNetwork {
 
         val finalClient = if (doh != null) bootstrap.newBuilder().dns(doh).build() else bootstrap
         cachedClient = finalClient
-
-        runCatching {
-            val holder = Class.forName("com.lagradost.cloudstream3.MainActivityKt")
-            val req = holder.getMethod("getApp").invoke(null)
-            if (req != null) req.javaClass.getMethod("setBaseClient", OkHttpClient::class.java).invoke(req, finalClient)
-        }
+        runCatching { csApp.baseClient = finalClient }
         return finalClient
     }
 
@@ -173,3 +196,4 @@ object CloudStreamNetwork {
         DnsOverHttps.Builder().client(client).url(url.toHttpUrl()).bootstrapDnsHosts(ips.map { InetAddress.getByName(it) }).build()
     }.getOrNull()
 }
+
