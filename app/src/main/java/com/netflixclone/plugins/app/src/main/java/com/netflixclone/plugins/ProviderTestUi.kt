@@ -1,0 +1,257 @@
+package com.netflixclone.plugins
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.MainPageRequest
+import kotlinx.coroutines.*
+
+enum class ProviderTestStatus { NO_DATA, RUNNING, PASSED, WARNING, FAILED }
+
+data class ProviderTestEntry(
+    val name: String,
+    val status: ProviderTestStatus = ProviderTestStatus.NO_DATA,
+    val detail: String = "Not tested yet",
+    val durationMs: Long = 0L
+)
+
+@Composable
+internal fun AddRepoDialog(onDismiss: () -> Unit, onSubmit: (String) -> Unit) {
+    var input by remember { mutableStateOf("") }
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+
+    LaunchedEffect(Unit) {
+        delay(100L)
+        runCatching { focusRequester.requestFocus() }
+        keyboard?.show()
+    }
+
+    fun close() { focus.clearFocus(); keyboard?.hide(); onDismiss() }
+    fun submit() {
+        val clean = input.trim(); if (clean.isBlank()) return
+        focus.clearFocus(); keyboard?.hide(); onSubmit(clean)
+    }
+
+    Dialog(::close, DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true, usePlatformDefaultWidth = false)) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 22.dp).clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF14141C)).border(0.8.dp, Color(0x2EFFFFFF), RoundedCornerShape(18.dp)).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text("Add repository", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+            OutlinedTextField(
+                value = input, onValueChange = { input = it }, singleLine = true,
+                placeholder = { Text("Repository URL or Shortcode", color = Color(0xFF8C8C98), fontSize = 14.5.sp) },
+                textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+                shape = RoundedCornerShape(12.dp),
+                colors = TextFieldDefaults.outlinedTextFieldColors(
+                    textColor = Color.White, cursorColor = Color(0xFFE50914),
+                    focusedBorderColor = Color(0xFFE50914), unfocusedBorderColor = Color(0x55FFFFFF),
+                    placeholderColor = Color(0xFF8C8C98), backgroundColor = Color(0xFF0A0A10)
+                ),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+                trailingIcon = if (input.isNotEmpty()) { { IconButton(onClick = { input = "" }) { Icon(Icons.Filled.Close, "Clear", tint = Color(0xFF9A9AA8), modifier = Modifier.size(18.dp)) } } } else null,
+                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
+            )
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF262632)).clickable { close() }, Alignment.Center) {
+                    Text("Cancel", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFE50914)).clickable { submit() }, Alignment.Center) {
+                    Text("Add repository", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DeleteConfirmDialog(title: String, body: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp).clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF14141C)).border(0.8.dp, Color(0x2EFFFFFF), RoundedCornerShape(18.dp)).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            Text(body, color = Color(0xFFB4B4C2), fontSize = 13.5.sp, lineHeight = 19.sp)
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF262632)).clickable(onClick = onDismiss), Alignment.Center) {
+                    Text("Cancel", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Box(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFE50914)).clickable(onClick = onConfirm), Alignment.Center) {
+                    Text("Delete", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LanguagePickerDialog(langs: List<String>, selected: String?, onDismiss: () -> Unit, onSelect: (String?) -> Unit) {
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 28.dp).clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF14141C)).border(0.8.dp, Color(0x2EFFFFFF), RoundedCornerShape(18.dp)).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text("Filter by language", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 6.dp))
+            Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                (listOf<String?>(null) + langs).forEach { code ->
+                    val sel = code == selected
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .background(if (sel) Color(0x2AE50914) else Color.Transparent)
+                            .clickable { onSelect(code) }.padding(horizontal = 12.dp, vertical = 10.dp),
+                        Arrangement.SpaceBetween, Alignment.CenterVertically
+                    ) {
+                        Text(if (code == null) "All Languages" else code.uppercase(), color = if (sel) Color.White else Color(0xFFC8C8D4), fontSize = 14.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
+                        if (sel) Icon(Icons.Filled.Check, null, tint = Color(0xFFE50914), modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ProviderTestView(pm: PluginManager, padX: Dp, onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val apis = remember(pm.stateVersion) { pm.getActiveApis() }
+    val results = remember(apis) {
+        mutableStateMapOf<String, ProviderTestEntry>().apply { apis.forEach { put(it.name, ProviderTestEntry(it.name)) } }
+    }
+    var filter by remember { mutableStateOf<ProviderTestStatus?>(null) }
+    var testJob by remember { mutableStateOf<Job?>(null) }
+    val running = testJob?.isActive == true
+
+    DisposableEffect(Unit) { onDispose { testJob?.cancel() } }
+
+    fun toggleRun() {
+        if (running) { testJob?.cancel(); testJob = null; return }
+        if (apis.isEmpty()) return
+        testJob = scope.launch {
+            apis.forEach { results[it.name] = ProviderTestEntry(it.name, ProviderTestStatus.NO_DATA, "Queued...") }
+            for (api in apis) {
+                if (!isActive) break
+                results[api.name] = ProviderTestEntry(api.name, ProviderTestStatus.RUNNING, "Testing main page...")
+                results[api.name] = runSingleProviderTest(api)
+            }
+            testJob = null
+        }
+    }
+
+    val allEntries = apis.map { results[it.name] ?: ProviderTestEntry(it.name) }
+    val passed = allEntries.count { it.status == ProviderTestStatus.PASSED }
+    val warn = allEntries.count { it.status == ProviderTestStatus.WARNING }
+    val fail = allEntries.count { it.status == ProviderTestStatus.FAILED }
+    val noData = allEntries.count { it.status == ProviderTestStatus.NO_DATA || it.status == ProviderTestStatus.RUNNING }
+    val shown = if (filter == null) allEntries else allEntries.filter {
+        if (filter == ProviderTestStatus.NO_DATA) it.status == ProviderTestStatus.NO_DATA || it.status == ProviderTestStatus.RUNNING else it.status == filter
+    }
+
+    Column(Modifier.fillMaxSize().background(Color.Black)) {
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = padX), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+                ExtIconBtn({ testJob?.cancel(); onBack() }) { Icon(Icons.Filled.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(22.dp)) }
+                Text("Provider Test", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+            }
+            var rf by remember { mutableStateOf(false) }
+            Row(
+                Modifier.height(36.dp).graphicsLayer { val s = if (rf) 1.05f else 1f; scaleX = s; scaleY = s }
+                    .clip(RoundedCornerShape(18.dp)).background(if (running) Color(0xFF282834) else Color(0xFFE50914))
+                    .border(if (rf) 1.8.dp else 0.dp, if (rf) Color.White else Color.Transparent, RoundedCornerShape(18.dp))
+                    .onFocusChanged { rf = it.isFocused }.clickable { toggleRun() }.padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(if (running) Icons.Filled.Close else Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Text(if (running) "Stop" else "Run Test", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        LazyRow(contentPadding = PaddingValues(horizontal = padX, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val chips = listOf(null to "All (${allEntries.size})", ProviderTestStatus.PASSED to "Passed ($passed)", ProviderTestStatus.WARNING to "Warning ($warn)", ProviderTestStatus.FAILED to "Failed ($fail)", ProviderTestStatus.NO_DATA to "No Data ($noData)")
+            items(chips) { (st, lbl) ->
+                val sel = filter == st; var cf by remember { mutableStateOf(false) }
+                Box(
+                    Modifier.height(34.dp).graphicsLayer { val s = if (cf) 1.06f else 1f; scaleX = s; scaleY = s }
+                        .clip(RoundedCornerShape(50)).background(if (sel) Color.White else Color(0x28FFFFFF))
+                        .border(if (cf) 1.6.dp else 0.8.dp, if (cf) Color.White else Color(0x36FFFFFF), RoundedCornerShape(50))
+                        .onFocusChanged { cf = it.isFocused }.clickable { filter = st }.padding(horizontal = 13.dp),
+                    Alignment.Center
+                ) { Text(lbl, color = if (sel) Color.Black else Color.White, fontSize = 12.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold) }
+            }
+        }
+
+        if (apis.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth().padding(28.dp), Alignment.Center) { Text("No active streaming providers installed to test.", color = Color(0xFF9A9AA8), fontSize = 14.sp) }
+        } else {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = padX, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(shown, key = { it.name }) { entry ->
+                    val col = when (entry.status) { ProviderTestStatus.PASSED -> Color(0xFF46D369); ProviderTestStatus.WARNING -> Color(0xFFF59E0B); ProviderTestStatus.FAILED -> Color(0xFFE50914); ProviderTestStatus.RUNNING -> Color.White; ProviderTestStatus.NO_DATA -> Color(0xFF7A7A88) }
+                    val lbl = when (entry.status) { ProviderTestStatus.PASSED -> "PASSED"; ProviderTestStatus.WARNING -> "WARNING"; ProviderTestStatus.FAILED -> "FAILED"; ProviderTestStatus.RUNNING -> "TESTING"; ProviderTestStatus.NO_DATA -> "NO DATA" }
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF14141C)).border(0.7.dp, Color(0x22FFFFFF), RoundedCornerShape(12.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(col))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(entry.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(entry.detail, color = Color(0xFF9A9AA8), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                        }
+                        if (entry.status == ProviderTestStatus.RUNNING) CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        else Text(lbl, color = col, fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(col.copy(alpha = 0.16f)).padding(horizontal = 8.dp, vertical = 4.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+private suspend fun runSingleProviderTest(api: MainAPI): ProviderTestEntry = withContext(Dispatchers.IO) {
+    val t0 = System.currentTimeMillis()
+    try {
+        val req = api.mainPage.firstOrNull()?.let { MainPageRequest(it.name, it.data, it.horizontalImages) } ?: MainPageRequest(api.name, api.mainUrl, false)
+        val res = withTimeoutOrNull(12_000L) { api.getMainPage(1, req) }
+        val ms = System.currentTimeMillis() - t0
+        val count = res?.items?.sumOf { it.list.size } ?: 0
+        when {
+            res == null -> ProviderTestEntry(api.name, ProviderTestStatus.FAILED, "Timed out after ${ms}ms", ms)
+            count > 0 -> ProviderTestEntry(api.name, ProviderTestStatus.PASSED, "$count titles loaded in ${ms}ms", ms)
+            else -> ProviderTestEntry(api.name, ProviderTestStatus.WARNING, "Connected, 0 titles returned (${ms}ms)", ms)
+        }
+    } catch (t: Throwable) {
+        val ms = System.currentTimeMillis() - t0
+        ProviderTestEntry(api.name, ProviderTestStatus.FAILED, (t.cause ?: t).message ?: t.javaClass.simpleName, ms)
+    }
+}
