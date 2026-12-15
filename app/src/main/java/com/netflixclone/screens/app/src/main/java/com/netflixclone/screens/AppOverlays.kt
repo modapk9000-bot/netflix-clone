@@ -62,7 +62,7 @@ internal fun NotificationsSheet(act: FragmentActivity, onClose: () -> Unit) {
                             .clickable { onClose(); PluginDetailsActivity.start(act, id, realTitle.orEmpty(), poster) }.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        AsyncImage(thumb, realTitle ?: "New Arrival", Modifier.width(120.dp).height(68.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1E1E28)), contentScale = ContentScale.Crop)
+                        AsyncImage(thumb, realTitle ?: "New Arrival", Modifier.width(120.dp).height(68.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1E1E28)), contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.35f))
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("New Arrival", color = Color(0xFFE50914), fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -99,8 +99,15 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(list, key = { it.key }) { item ->
                     val prog = DownloadStore.progressMap[item.key]
-                    val localFile = remember(item.localPath, prog) { item.localPath.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() && it.length() > 0L } }
+                    val localFile = remember(item.localPath, prog, ver) { item.localPath.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() && it.length() > 0L } }
                     val isBusy = prog != null && prog.percent >= 0
+                    val savedBytes = remember(item.fileBytes, localFile, ver) {
+                        item.fileBytes.takeIf { it > 0L } ?: when {
+                            localFile == null -> 0L
+                            localFile.name.equals("master.m3u8", true) -> localFile.parentFile?.listFiles()?.sumOf { it.length() } ?: 0L
+                            else -> localFile.length()
+                        }
+                    }
                     var f by remember { mutableStateOf(false) }
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFF14141C))
@@ -115,7 +122,7 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.width(120.dp).height(68.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1E1E28))) {
-                                AsyncImage(item.backdropUrl ?: item.posterUrl, item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                AsyncImage(item.backdropUrl ?: item.posterUrl, item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.35f))
                                 Box(Modifier.align(Alignment.Center).size(30.dp).clip(CircleShape).background(Color(0xAA000000)).border(1.dp, Color.White, CircleShape), Alignment.Center) { Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
                             }
                             Spacer(Modifier.width(12.dp))
@@ -123,7 +130,7 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
                                 Text(item.title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 val meta = listOfNotNull(item.episodeLabel, item.qualityLabel).joinToString("  •  ")
                                 if (meta.isNotBlank()) Text(meta, color = Color(0xFFB4B4C2), fontSize = 11.5.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
-                                val sizeStr = DownloadStore.formatSize(prog?.bytes?.takeIf { it > 0L } ?: localFile?.length() ?: item.fileBytes)
+                                val sizeStr = DownloadStore.formatSize(prog?.bytes?.takeIf { it > 0L } ?: savedBytes)
                                 val statusLine = when {
                                     prog != null -> listOfNotNull(prog.status, sizeStr.ifBlank { null }).joinToString(" • ")
                                     localFile != null -> listOfNotNull(sizeStr.ifBlank { null }, "Offline").joinToString(" • ")
