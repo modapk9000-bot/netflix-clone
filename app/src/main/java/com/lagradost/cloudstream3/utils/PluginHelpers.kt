@@ -2,8 +2,11 @@ package com.lagradost.cloudstream3.utils
 
 import android.os.Handler
 import android.os.Looper
+import android.widget.Toast
+import com.lagradost.cloudstream3.CommonActivity
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.mvvm.logError
+import com.netflixclone.plugins.PluginRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,24 +27,34 @@ object Coroutines {
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
+    private fun reportPluginFailure(t: Throwable) {
+        logError(t)
+        val root = t.cause ?: t
+        if (t is LinkageError || root is LinkageError) {
+            val msg = "${root.javaClass.simpleName}: ${root.message}"
+            PluginRepository.lastPluginError = msg
+            CommonActivity.showToast("Plugin error: $msg", Toast.LENGTH_LONG)
+        }
+    }
+
     fun <T> T.ioSafe(work: suspend CoroutineScope.(T) -> Unit): Job {
         val value = this
         return ioScope.launch {
-            try { work(value) } catch (t: Throwable) { logError(t) }
+            try { work(value) } catch (t: Throwable) { reportPluginFailure(t) }
         }
     }
 
     fun <T> T.main(work: suspend (T) -> Unit): Job {
         val value = this
         return mainScope.launch {
-            try { work(value) } catch (t: Throwable) { logError(t) }
+            try { work(value) } catch (t: Throwable) { reportPluginFailure(t) }
         }
     }
 
     suspend fun <T, V> V.ioWorkSafe(work: suspend CoroutineScope.(V) -> T): T? {
         val value = this
         return withContext(Dispatchers.IO) {
-            try { work(value) } catch (t: Throwable) { logError(t); null }
+            try { work(value) } catch (t: Throwable) { reportPluginFailure(t); null }
         }
     }
 
@@ -56,13 +69,13 @@ object Coroutines {
     }
 
     fun ioSafe(work: suspend CoroutineScope.() -> Unit): Job =
-        ioScope.launch { try { work() } catch (t: Throwable) { logError(t) } }
+        ioScope.launch { try { work() } catch (t: Throwable) { reportPluginFailure(t) } }
 
     fun main(work: suspend CoroutineScope.() -> Unit): Job =
-        mainScope.launch { try { work() } catch (t: Throwable) { logError(t) } }
+        mainScope.launch { try { work() } catch (t: Throwable) { reportPluginFailure(t) } }
 
     fun runOnMainThread(work: () -> Unit) {
-        val safeWork = { try { work() } catch (t: Throwable) { logError(t) } }
+        val safeWork = { try { work() } catch (t: Throwable) { reportPluginFailure(t) } }
         if (Looper.myLooper() == Looper.getMainLooper()) safeWork()
         else Handler(Looper.getMainLooper()).post(safeWork)
     }
