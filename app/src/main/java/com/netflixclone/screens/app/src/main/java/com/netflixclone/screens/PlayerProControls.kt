@@ -103,8 +103,8 @@ class PlayerProControls(
         proBarScroll = HorizontalScrollView(act).apply { isHorizontalScrollBarEnabled = false; visibility = View.GONE; addView(barRow) }
         root.addView(proBarScroll, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(48) })
 
-        hudText = tv("", 15.5f, Color.WHITE, true).apply { background = pill(0xCC0C0C12.toInt(), 0x44FFFFFF, 20); setPadding(dp(18), dp(10), dp(18), dp(10)); visibility = View.GONE }
-        root.addView(hudText, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        hudText = tv("", 14.5f, Color.WHITE, true).apply { background = pill(0xCC0C0C12.toInt(), 0x44FFFFFF, 20); setPadding(dp(16), dp(8), dp(16), dp(8)); visibility = View.GONE }
+        root.addView(hudText, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(92) })
 
         unlockBtn = tv("Screen Locked  •  Tap to Unlock", 13.5f, Color.BLACK, true).apply {
             background = pill(Color.WHITE, Color.WHITE, 20); setPadding(dp(18), dp(9), dp(18), dp(9)); visibility = View.GONE; setOnClickListener { setLocked(false) }
