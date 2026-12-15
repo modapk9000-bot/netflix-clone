@@ -2,9 +2,15 @@ package com.netflixclone.plugins
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.lagradost.cloudstream3.AcraApplication
+import com.lagradost.cloudstream3.CloudStreamApp
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.plugins.Plugin
 import dalvik.system.DexClassLoader
@@ -21,21 +27,26 @@ import java.util.zip.ZipFile
 
 data class InstalledPlugin(
     val id: String, val name: String, val mainUrl: String, val className: String, val filePath: String,
-    val version: Int = 1, val enabled: Boolean = true, val apiIndex: Int = 0, val apiClassName: String? = null
+    val version: Int = 1, val enabled: Boolean = true, val apiIndex: Int = 0, val apiClassName: String? = null,
+    val sourceUrl: String = "", val isUtility: Boolean = false
 )
 
 data class RepoPluginItem(val name: String, val description: String, val url: String, val version: Int = 1, val status: Int = 1)
-data class SavedRepo(val name: String, val url: String, val description: String = "")
+data class SavedRepo(val name: String, val url: String, val description: String = "", val iconUrl: String? = null, val totalPlugins: Int = 0)
 
 class PluginManager private constructor(context: Context) {
 
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("nightflix_plugins", Context.MODE_PRIVATE)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val gson = Gson()
     private val loadedApiCache = mutableMapOf<String, MainAPI>()
     private val fileApisCache = mutableMapOf<String, List<MainAPI>>()
 
+    var stateVersion by mutableStateOf(0); private set
+
     init {
+        CloudStreamApp.context = appContext
         AcraApplication.context = appContext
         CloudStreamNetwork.init(appContext)
     }
@@ -43,15 +54,20 @@ class PluginManager private constructor(context: Context) {
     private val pluginsDir: File get() = File(appContext.filesDir, "plugins").apply { if (!exists()) mkdirs() }
     private val optDexDir: File get() = File(appContext.codeCacheDir, "plugin_dex").apply { if (!exists()) mkdirs() }
 
+    private fun bump() {
+        if (Looper.myLooper() == Looper.getMainLooper()) stateVersion++ else mainHandler.post { stateVersion++ }
+    }
+
     fun getSelectedProviderName(): String? {
         val saved = prefs.getString(KEY_SELECTED_PROVIDER, null) ?: return null
-        val active = getInstalledPlugins().filter { it.enabled }.map { it.name }
+        val active = getInstalledPlugins().filter { it.enabled && !it.isUtility }.map { it.name }
         return if (active.any { it.equals(saved, true) }) saved else active.firstOrNull()
     }
 
     fun setSelectedProviderName(name: String?) {
         if (name.isNullOrBlank()) prefs.edit().remove(KEY_SELECTED_PROVIDER).apply()
         else prefs.edit().putString(KEY_SELECTED_PROVIDER, name).apply()
+        bump()
     }
 
     fun getSavedRepos(): List<SavedRepo> {
@@ -59,38 +75,53 @@ class PluginManager private constructor(context: Context) {
         return runCatching { gson.fromJson<List<SavedRepo>>(raw, object : TypeToken<List<SavedRepo>>() {}.type) ?: emptyList() }.getOrDefault(emptyList())
     }
 
-    fun saveRepo(repo: SavedRepo) {
-        val list = getSavedRepos().filterNot { it.url.equals(repo.url, true) } + repo
-        prefs.edit().putString(KEY_REPOS, gson.toJson(list)).apply()
+    fun saveRepo(repo: SavedRepo) = saveReposBulk(listOf(repo))
+
+    fun saveReposBulk(incoming: List<SavedRepo>) {
+        if (incoming.isEmpty()) return
+        val map = LinkedHashMap<String, SavedRepo>()
+        getSavedRepos().forEach { map[it.url.lowercase()] = it }
+        incoming.forEach { r ->
+            if (r.url.isNotBlank()) {
+                val k = r.url.lowercase(); val old = map[k]
+                map[k] = SavedRepo(
+                    r.name.ifBlank { old?.name ?: r.url.substringAfterLast('/') }, r.url,
+                    r.description.ifBlank { old?.description.orEmpty() }, r.iconUrl ?: old?.iconUrl,
+                    if (r.totalPlugins > 0) r.totalPlugins else (old?.totalPlugins ?: 0)
+                )
+            }
+        }
+        prefs.edit().putString(KEY_REPOS, gson.toJson(map.values.toList())).apply(); bump()
     }
 
     fun removeRepo(url: String) {
-        prefs.edit().putString(KEY_REPOS, gson.toJson(getSavedRepos().filterNot { it.url.equals(url, true) })).apply()
+        prefs.edit().putString(KEY_REPOS, gson.toJson(getSavedRepos().filterNot { it.url.equals(url, true) })).apply(); bump()
     }
 
-    private fun getInstalledPluginsRaw(): List<InstalledPlugin> {
+    private fun rawPlugins(): List<InstalledPlugin> {
         val raw = prefs.getString(KEY_PLUGINS, null) ?: return emptyList()
         return runCatching { gson.fromJson<List<InstalledPlugin>>(raw, object : TypeToken<List<InstalledPlugin>>() {}.type) ?: emptyList() }.getOrDefault(emptyList())
     }
 
-    private fun ensureMultiProviderRescanOnce() {
-        if (prefs.getBoolean(KEY_RESCAN_V2, false)) return
-        prefs.edit().putBoolean(KEY_RESCAN_V2, true).apply()
-        getInstalledPluginsRaw().map { it.filePath }.distinct().forEach { path ->
-            val f = File(path); if (f.exists()) runCatching { registerCs3File(f) }
-        }
+    fun getInstalledPlugins(): List<InstalledPlugin> = rawPlugins().sortedBy { it.name.lowercase() }
+    private fun savePlugins(list: List<InstalledPlugin>) { prefs.edit().putString(KEY_PLUGINS, gson.toJson(list)).apply(); bump() }
+
+    private fun matchesItem(p: InstalledPlugin, item: RepoPluginItem): Boolean {
+        val clean = item.name.trim()
+        return (p.sourceUrl.isNotBlank() && p.sourceUrl.equals(item.url, true)) ||
+            p.name.equals(clean, true) || p.name.removeSuffix(" (Extractor)").equals(clean, true)
     }
 
-    fun getInstalledPlugins(): List<InstalledPlugin> { ensureMultiProviderRescanOnce(); return getInstalledPluginsRaw().sortedBy { it.name.lowercase() } }
-    private fun savePlugins(list: List<InstalledPlugin>) { prefs.edit().putString(KEY_PLUGINS, gson.toJson(list)).apply() }
+    fun isRepoItemInstalled(item: RepoPluginItem) = rawPlugins().any { matchesItem(it, item) }
+    fun removeRepoItem(item: RepoPluginItem) { rawPlugins().filter { matchesItem(it, item) }.forEach { removePlugin(it.id) } }
 
     fun setPluginEnabled(id: String, enabled: Boolean) {
-        savePlugins(getInstalledPluginsRaw().map { if (it.id == id) it.copy(enabled = enabled) else it })
+        savePlugins(rawPlugins().map { if (it.id == id) it.copy(enabled = enabled) else it })
         if (!enabled) loadedApiCache.remove(id)
     }
 
     fun removePlugin(id: String) {
-        val cur = getInstalledPluginsRaw(); val t = cur.find { it.id == id }
+        val cur = rawPlugins(); val t = cur.find { it.id == id }
         if (t != null) {
             if (cur.none { it.id != id && it.filePath == t.filePath }) { fileApisCache.remove(t.filePath); runCatching { File(t.filePath).delete() } }
             loadedApiCache.remove(id)
@@ -100,12 +131,9 @@ class PluginManager private constructor(context: Context) {
 
     fun getActiveApis(): List<MainAPI> {
         val result = mutableListOf<MainAPI>()
-        for (p in getInstalledPlugins().filter { it.enabled }) {
+        for (p in getInstalledPlugins().filter { it.enabled && !it.isUtility }) {
             val cached = loadedApiCache[p.id]
-            if (cached != null) {
-                result.add(cached)
-                continue
-            }
+            if (cached != null) { result.add(cached); continue }
             val file = File(p.filePath); if (!file.exists()) continue
             val apis = fileApisCache.getOrPut(p.filePath) { loadAllApisFromFile(file, p.className).first }
             val m = apis.find { !p.apiClassName.isNullOrBlank() && it.javaClass.name == p.apiClassName }
@@ -119,8 +147,8 @@ class PluginManager private constructor(context: Context) {
         try {
             val f = File(pluginsDir, "import_${UUID.randomUUID()}.cs3")
             appContext.contentResolver.openInputStream(uri)?.use { i -> FileOutputStream(f).use { i.copyTo(it) } }
-                ?: return@withContext Result.failure(IllegalStateException("Cannot open selected file"))
-            Result.success(registerCs3File(f))
+                ?: return@withContext Result.failure(IllegalStateException("Cannot open file"))
+            Result.success(registerCs3File(f, ""))
         } catch (e: Throwable) { Result.failure(e) }
     }
 
@@ -131,21 +159,21 @@ class PluginManager private constructor(context: Context) {
     suspend fun fetchRepoPlugins(rawInput: String): Result<List<RepoPluginItem>> = withContext(Dispatchers.IO) {
         try {
             val resolved = CloudStreamNetwork.resolveRepoInput(appContext, rawInput)
-                ?: throw IllegalStateException("Invalid repository URL or shortcode")
+                ?: throw IllegalStateException("Invalid URL or shortcode")
             if (resolved.endsWith(".cs3", true)) {
                 val n = resolved.substringAfterLast('/').substringBeforeLast('.')
                 return@withContext Result.success(listOf(RepoPluginItem(n.ifBlank { "Plugin" }, resolved, resolved)))
             }
             val body = CloudStreamNetwork.fetchTextWithFallback(appContext, resolved)
+            val items = CloudStreamNetwork.extractRepoItems(appContext, body)
             if (body.trim().startsWith("{")) {
                 runCatching {
                     val o = JSONObject(body.trim())
                     val rName = o.optString("name").ifBlank { resolved.substringAfterLast('/').substringBeforeLast('.') }
-                    if (o.has("pluginLists") || o.has("plugins")) saveRepo(SavedRepo(rName, resolved, o.optString("description", "")))
+                    if (o.has("pluginLists") || o.has("plugins")) saveRepo(SavedRepo(rName, resolved, o.optString("description", ""), o.optString("iconUrl").ifBlank { null }, items.size))
                 }
             }
-            val items = CloudStreamNetwork.extractRepoItems(appContext, body)
-            if (items.isEmpty()) throw IllegalStateException("No .cs3 plugins found in this repository")
+            if (items.isEmpty()) throw IllegalStateException("No .cs3 plugins found")
             Result.success(items)
         } catch (e: Throwable) { Result.failure(e) }
     }
@@ -155,7 +183,7 @@ class PluginManager private constructor(context: Context) {
         val primary = CloudStreamNetwork.convertRawGitUrl(cs3Url)
         val ok = runCatching { downloadToFile(primary, f) }.isSuccess || (primary != cs3Url && runCatching { downloadToFile(cs3Url, f) }.isSuccess)
         if (!ok) { runCatching { f.delete() }; throw IllegalStateException("Download failed") }
-        return try { registerCs3File(f) } catch (t: Throwable) { runCatching { f.delete() }; throw t }
+        return try { registerCs3File(f, cs3Url) } catch (t: Throwable) { runCatching { f.delete() }; throw t }
     }
 
     private fun downloadToFile(url: String, out: File) {
@@ -165,7 +193,7 @@ class PluginManager private constructor(context: Context) {
         }
     }
 
-    private fun registerCs3File(tempFile: File): List<InstalledPlugin> {
+    private fun registerCs3File(tempFile: File, sourceUrl: String): List<InstalledPlugin> {
         var mName = ""; var mCls = ""; var mVer = 1
         runCatching {
             ZipFile(tempFile).use { zip ->
@@ -179,18 +207,19 @@ class PluginManager private constructor(context: Context) {
         if (errs.isNotEmpty()) PluginRepository.lastPluginError = errs.take(4).joinToString("\n")
         if (apis.isEmpty()) {
             if (mCls.isNotBlank()) {
-                val p = InstalledPlugin(UUID.randomUUID().toString(), "${mName.ifBlank { mCls.substringAfterLast('.') }} (Extractor)", "", mCls, tempFile.absolutePath, mVer, true, 0, null)
-                savePlugins(getInstalledPluginsRaw().filterNot { it.name.equals(p.name, true) } + p)
+                val clean = mName.ifBlank { mCls.substringAfterLast('.') }
+                val p = InstalledPlugin(UUID.randomUUID().toString(), clean, "", mCls, tempFile.absolutePath, mVer, true, 0, null, sourceUrl, isUtility = true)
+                savePlugins(rawPlugins().filterNot { it.name.equals(clean, true) || it.name.equals("$clean (Extractor)", true) || (sourceUrl.isNotBlank() && it.sourceUrl.equals(sourceUrl, true)) } + p)
                 return listOf(p)
             }
             throw IllegalStateException(errs.firstOrNull() ?: "Plugin registered 0 providers")
         }
         fileApisCache[tempFile.absolutePath] = apis
-        val created = mutableListOf<InstalledPlugin>(); var cur = getInstalledPluginsRaw()
+        val created = mutableListOf<InstalledPlugin>(); var cur = rawPlugins()
         apis.forEachIndexed { idx, api ->
             val name = when { api.name.isNotBlank() && !api.name.equals("Custom", true) -> api.name; mName.isNotBlank() -> mName; else -> api.javaClass.simpleName }
             val ex = cur.find { it.name.equals(name, true) }; val id = ex?.id ?: UUID.randomUUID().toString()
-            val p = InstalledPlugin(id, name, api.mainUrl, mCls.ifBlank { api.javaClass.name }, tempFile.absolutePath, mVer, ex?.enabled ?: true, idx, api.javaClass.name)
+            val p = InstalledPlugin(id, name, api.mainUrl, mCls.ifBlank { api.javaClass.name }, tempFile.absolutePath, mVer, ex?.enabled ?: true, idx, api.javaClass.name, sourceUrl, isUtility = false)
             cur = cur.filterNot { it.name.equals(name, true) } + p; loadedApiCache[id] = api; created.add(p)
         }
         savePlugins(cur)
@@ -219,7 +248,7 @@ class PluginManager private constructor(context: Context) {
             }
         }
 
-        if (primaryClassName.isNotBlank()) runCatching { runPlugin(loader.loadClass(primaryClassName)) }.onFailure { t -> val r = t.cause ?: t; errors.add("${primaryClassName.substringAfterLast('.')}: ${r.message}") }
+        if (primaryClassName.isNotBlank()) runCatching { runPlugin(loader.loadClass(primaryClassName)) }.onFailure { t -> val r = t.cause ?: t; errors.add("${primaryClassName.substringAfterLast('.')}: ${r.javaClass.simpleName}: ${r.message}") }
         @Suppress("DEPRECATION")
         val entries = runCatching { DexFile(file).let { d -> d.entries().toList().also { d.close() } } }.getOrDefault(emptyList())
         val extra = mutableListOf<Class<*>>()
@@ -256,8 +285,8 @@ class PluginManager private constructor(context: Context) {
         private const val KEY_PLUGINS = "installed_plugins_json"
         private const val KEY_REPOS = "saved_repos_json_v1"
         private const val KEY_SELECTED_PROVIDER = "selected_provider_name"
-        private const val KEY_RESCAN_V2 = "multi_provider_rescan_v2"
         @Volatile private var INSTANCE: PluginManager? = null
         fun getInstance(context: Context): PluginManager = INSTANCE ?: synchronized(this) { INSTANCE ?: PluginManager(context).also { INSTANCE = it } }
     }
 }
+
