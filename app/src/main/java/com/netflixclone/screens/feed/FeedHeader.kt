@@ -116,7 +116,6 @@ fun FeedHeader(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Image(painterResource(R.drawable.ic_netflix_short_logo), null, Modifier.size(18.dp))
                     Spacer(Modifier.width(5.dp)); Text(if (isSeries) "SERIES" else "FILM", color = Color(0xFFE6E6EA), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.5.sp)
-                    sourceBadge?.let { Spacer(Modifier.width(8.dp)); Text(it, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0x66000000)).padding(horizontal = 6.dp, vertical = 2.dp)) }
                 }
                 if (title.isNotBlank()) { Spacer(Modifier.height(6.dp)); Text(title, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 if (metaLine.isNotBlank()) { Spacer(Modifier.height(6.dp)); Text(metaLine, color = Color(0xFFDCE0EC), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -137,20 +136,19 @@ fun FeedHeader(
         return
     }
 
-    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(ambient, ambientMid, Color.Black))).padding(top = statusTop + 108.dp, start = 20.dp, end = 20.dp, bottom = 18.dp)) {
+    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(ambient, ambientMid, Color.Black))).padding(top = statusTop + 102.dp, start = 20.dp, end = 20.dp, bottom = 18.dp)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(0.71f)
                 .shadow(18.dp, RoundedCornerShape(16.dp))
                 .clip(RoundedCornerShape(16.dp))
-                .border(1.dp, Brush.verticalGradient(listOf(Color(0x40FFFFFF), Color(0x16FFFFFF))), RoundedCornerShape(16.dp))
+                .border(0.8.dp, Brush.verticalGradient(listOf(Color(0x38FFFFFF), Color(0x12FFFFFF))), RoundedCornerShape(16.dp))
                 .background(Color(0xFF141418)).clickable { onInfoClick(data) }
         ) {
             AsyncImage(imgReq, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             Image(painterResource(R.drawable.ic_netflix_short_logo), null, Modifier.align(Alignment.TopStart).padding(12.dp).size(22.dp))
-            sourceBadge?.let { Text(it, color = Color(0xE6FFFFFF), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x70000000)).padding(horizontal = 7.dp, vertical = 3.dp)) }
-            Box(Modifier.fillMaxWidth().fillMaxHeight(0.56f).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, ambientMid.copy(0.72f), Color(0xE80A0A10), Color(0xF508080C)))))
+            Box(Modifier.fillMaxWidth().fillMaxHeight(0.54f).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, ambientMid.copy(0.68f), Color(0xE80A0A10), Color(0xF508080C)))))
             Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (title.isNotBlank()) Text(title, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Black, letterSpacing = 0.5.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (title.isNotBlank()) Text(title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black, letterSpacing = 0.4.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (metaLine.isNotBlank()) { Spacer(Modifier.height(6.dp)); Text(metaLine, color = Color(0xFFE6E8F0), fontSize = 12.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 Spacer(Modifier.height(14.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
