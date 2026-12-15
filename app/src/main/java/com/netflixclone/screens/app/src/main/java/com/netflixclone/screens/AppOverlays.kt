@@ -1,6 +1,7 @@
 package com.netflixclone.screens
 
 import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -29,6 +30,7 @@ import androidx.fragment.app.FragmentActivity
 import coil.compose.AsyncImage
 import com.netflixclone.data_models.Media
 import com.netflixclone.plugins.*
+import java.io.File
 
 @Composable
 internal fun NotificationsSheet(act: FragmentActivity, onClose: () -> Unit) {
@@ -98,31 +100,48 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
         } else {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(list, key = { it.key }) { item ->
+                    val prog = DownloadStore.progressMap[item.key]
+                    val localFile = remember(item.localPath, prog) { item.localPath.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() && it.length() > 0L } }
+                    val isBusy = prog != null && prog.percent >= 0
                     var f by remember { mutableStateOf(false) }
-                    Row(
+                    Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFF14141C))
                             .border(if (f) 1.5.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
                             .onFocusChanged { f = it.isFocused }
                             .clickable {
+                                if (isBusy) { Toast.makeText(act, prog!!.status, Toast.LENGTH_SHORT).show(); return@clickable }
                                 val label = if (!item.episodeLabel.isNullOrBlank()) "${item.title} ${item.episodeLabel}" else item.title
-                                PlayerActivity.start(act, label, item.streamUrl, mediaId = item.mediaId, episodeLabel = item.episodeLabel, posterUrl = item.posterUrl, isSeries = item.isSeries)
-                            }.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                                val playUri = if (localFile != null) Uri.fromFile(localFile).toString() else item.streamUrl
+                                PlayerActivity.start(act, label, playUri, mediaId = item.mediaId, episodeLabel = item.episodeLabel, posterUrl = item.posterUrl, isSeries = item.isSeries)
+                            }.padding(10.dp)
                     ) {
-                        Box(Modifier.width(120.dp).height(68.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1E1E28))) {
-                            AsyncImage(item.backdropUrl ?: item.posterUrl, item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                            Box(Modifier.align(Alignment.Center).size(30.dp).clip(CircleShape).background(Color(0xAA000000)).border(1.dp, Color.White, CircleShape), Alignment.Center) {
-                                Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.width(120.dp).height(68.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1E1E28))) {
+                                AsyncImage(item.backdropUrl ?: item.posterUrl, item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                Box(Modifier.align(Alignment.Center).size(30.dp).clip(CircleShape).background(Color(0xAA000000)).border(1.dp, Color.White, CircleShape), Alignment.Center) {
+                                    Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(item.title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val sizeStr = DownloadStore.formatSize(prog?.bytes?.takeIf { it > 0L } ?: localFile?.length() ?: item.fileBytes)
+                                val sub = when {
+                                    prog != null -> listOfNotNull(prog.status, sizeStr.ifBlank { null }).joinToString("  •  ")
+                                    localFile != null -> listOfNotNull(item.episodeLabel, item.qualityLabel, sizeStr.ifBlank { null }, "Offline").joinToString("  •  ")
+                                    else -> listOfNotNull(item.episodeLabel, item.qualityLabel).joinToString("  •  ")
+                                }
+                                Text(sub, color = if (prog?.percent == -1) Color(0xFFFF6B6B) else if (localFile != null && prog == null) Color(0xFF46D369) else Color(0xFF9A9AA8), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
+                            }
+                            Box(Modifier.size(34.dp).clip(CircleShape).clickable { DownloadStore.remove(act, item.key) }, Alignment.Center) {
+                                Icon(if (isBusy) Icons.Filled.Close else Icons.Filled.Delete, "Delete", tint = Color(0xFF9A9AA8), modifier = Modifier.size(19.dp))
                             }
                         }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(item.title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            val meta = buildList { item.episodeLabel?.let { add(it) }; add(item.qualityLabel); add(if (item.isDirectFile) "Offline File" else "Saved") }.joinToString("  •  ")
-                            Text(meta, color = Color(0xFF9A9AA8), fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(top = 3.dp))
-                        }
-                        Box(Modifier.size(34.dp).clip(CircleShape).clickable { DownloadStore.remove(act, item.key) }, Alignment.Center) {
-                            Icon(Icons.Filled.Delete, "Delete", tint = Color(0xFF9A9AA8), modifier = Modifier.size(19.dp))
+                        if (isBusy) {
+                            Spacer(Modifier.height(8.dp))
+                            Box(Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF282834))) {
+                                Box(Modifier.fillMaxHeight().fillMaxWidth((prog!!.percent / 100f).coerceIn(0.03f, 1f)).background(Color(0xFFE50914)))
+                            }
                         }
                     }
                 }
@@ -178,4 +197,3 @@ private fun OverlayTopBar(title: String, onClose: () -> Unit) {
         Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
     }
 }
-
