@@ -64,19 +64,21 @@ fun FeedHeader(
     val mediaId = when (data) { is Media.Movie -> data.id; is Media.Tv -> data.id; is Media.Person -> data.id }
     val isPlugin = remember(mediaId) { mediaId != 0 && PluginRepository.isPluginMedia(mediaId) }
     val cached = remember(mediaId) { PluginRepository.getCachedItem(mediaId) }
-    var quick by remember(mediaId) { mutableStateOf(if (isPlugin) PluginRepository.getQuickMeta(context, mediaId) else null) }
+    val metaVer = PluginRepository.metaVersion
+    var quick by remember(mediaId, metaVer) { mutableStateOf(if (isPlugin) PluginRepository.getQuickMeta(context, mediaId) else null) }
     var inMyList by remember(mediaId) { mutableStateOf(WatchHistoryStore.isInMyList(context, mediaId)) }
-    var tick by remember(mediaId) { mutableStateOf(0) }
 
     DisposableEffect(lifecycle, mediaId) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) { inMyList = WatchHistoryStore.isInMyList(context, mediaId); if (isPlugin && quick == null) tick++ } }
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) inMyList = WatchHistoryStore.isInMyList(context, mediaId) }
         lifecycle.lifecycle.addObserver(obs); onDispose { lifecycle.lifecycle.removeObserver(obs) }
     }
 
-    LaunchedEffect(mediaId, tick) {
+    LaunchedEffect(mediaId) {
         if (isPlugin && quick == null) {
             PluginRepository.getQuickMeta(context, mediaId)?.let { quick = it; return@LaunchedEffect }
-            PluginRepository.loadMediaDetails(context, mediaId, false).onSuccess { quick = QuickMediaMeta(it.title, it.year, it.isSeries, it.ratingText, it.tags, it.posterUrl, it.backdropUrl) }
+            PluginRepository.loadMediaDetails(context, mediaId, false).onSuccess {
+                quick = QuickMediaMeta(it.title, it.year, it.isSeries, it.ratingText, it.tags, it.posterUrl, it.backdropUrl)
+            }
         }
     }
 
@@ -85,7 +87,7 @@ fun FeedHeader(
     val title = quick?.title?.takeIf { it.isNotBlank() } ?: baseTitle.takeIf { it.isNotBlank() && !it.equals(sourceBadge, true) } ?: ""
     val isSeries = quick?.isSeries ?: (data is Media.Tv)
     val basePoster = when (data) { is Media.Movie -> data.getPosterUrl(ImageSize.ORIGINAL); is Media.Tv -> data.getPosterUrl(ImageSize.ORIGINAL); else -> null }
-    val heroImage = if (isTv) quick?.backdropUrl ?: quick?.posterUrl ?: basePoster else quick?.posterUrl ?: basePoster
+    val heroImage = if (isTv) quick?.backdropUrl ?: PluginRepository.toBackdropUrl(basePoster) else quick?.posterUrl ?: basePoster
     val imgReq = remember(heroImage) { ImageRequest.Builder(context).data(heroImage).crossfade(220).build() }
 
     var rawAmbient by remember { mutableStateOf(Color(0xFF28283B)) }
@@ -101,7 +103,7 @@ fun FeedHeader(
     }
 
     fun toggleList() {
-        inMyList = WatchHistoryStore.toggleMyList(context, SavedMediaEntry(mediaId, title.ifBlank { baseTitle.ifBlank { "Nightflix" } }, cached?.url.orEmpty(), cached?.apiName.orEmpty(), quick?.posterUrl ?: cached?.posterUrl ?: basePoster, isSeries))
+        inMyList = WatchHistoryStore.toggleMyList(context, SavedMediaEntry(mediaId, title.ifBlank { baseTitle.ifBlank { "Netflix" } }, cached?.url.orEmpty(), cached?.apiName.orEmpty(), quick?.posterUrl ?: cached?.posterUrl ?: basePoster, isSeries))
         onMyListChanged()
     }
 
@@ -136,11 +138,9 @@ fun FeedHeader(
         return
     }
 
-    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(ambient, ambientMid, Color.Black))).padding(top = statusTop + 102.dp, start = 20.dp, end = 20.dp, bottom = 18.dp)) {
+    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(ambient, ambientMid, Color.Black))).padding(top = statusTop + 106.dp, start = 20.dp, end = 20.dp, bottom = 18.dp)) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(0.71f)
-                .shadow(18.dp, RoundedCornerShape(16.dp))
-                .clip(RoundedCornerShape(16.dp))
+            Modifier.fillMaxWidth().aspectRatio(0.71f).shadow(18.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
                 .border(0.8.dp, Brush.verticalGradient(listOf(Color(0x38FFFFFF), Color(0x12FFFFFF))), RoundedCornerShape(16.dp))
                 .background(Color(0xFF141418)).clickable { onInfoClick(data) }
         ) {
