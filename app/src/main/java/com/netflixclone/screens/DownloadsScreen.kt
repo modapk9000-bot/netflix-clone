@@ -116,9 +116,9 @@ fun DownloadsScreen() {
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                ProfileIconBtn { act.startActivity(Intent(act, PluginsActivity::class.java)) } { NetflixCastIcon() }
-                ProfileIconBtn { TabSignals.openTab(1) } { NetflixBellIcon() }
-                ProfileIconBtn { act.startActivity(Intent(act, PluginsActivity::class.java)) } { Icon(Icons.Filled.Menu, "Extensions", tint = Color.White, modifier = Modifier.size(23.dp)) }
+                ProfileIconBtn({ act.startActivity(Intent(act, PluginsActivity::class.java)) }) { NetflixCastIcon() }
+                ProfileIconBtn({ TabSignals.openTab(1) }) { NetflixBellIcon() }
+                ProfileIconBtn({ act.startActivity(Intent(act, PluginsActivity::class.java)) }) { Icon(Icons.Filled.Menu, "Extensions", tint = Color.White, modifier = Modifier.size(23.dp)) }
             }
         }
 
