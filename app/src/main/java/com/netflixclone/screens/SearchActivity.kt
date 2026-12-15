@@ -66,16 +66,13 @@ private fun mediaInfo(media: Media): Triple<Int, String, String?> = when (media)
 private fun NetflixSearchScreen(act: AppCompatActivity, onOpen: (Media) -> Unit) {
     val focus = LocalFocusManager.current
     val cfg = LocalConfiguration.current
-    val isTv = remember(cfg) {
-        (cfg.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION ||
-            cfg.screenWidthDp > cfg.screenHeightDp
-    }
+    val isTv = remember(cfg) { (cfg.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION || cfg.screenWidthDp > cfg.screenHeightDp }
     val cols = if (isTv) 5 else 3
     val padX = if (isTv) 24.dp else 14.dp
 
-    val providers = remember {
-        listOf("All") + PluginManager.getInstance(act).getActiveApis().map { it.name }.distinct().sorted()
-    }
+    val activeProviders = remember { PluginManager.getInstance(act).getActiveApis().map { it.name }.distinct().sorted() }
+    val multiProv = activeProviders.size > 1
+    val providers = remember(activeProviders) { if (multiProv) listOf("All") + activeProviders else activeProviders }
     val topItems = remember { PluginRepository.getPopularCachedItems(limit = 24) }
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf("All") }
@@ -85,9 +82,8 @@ private fun NetflixSearchScreen(act: AppCompatActivity, onOpen: (Media) -> Unit)
     LaunchedEffect(query, selected) {
         val clean = query.trim()
         if (clean.isEmpty()) { results = emptyList(); searching = false; return@LaunchedEffect }
-        searching = true
-        delay(350L)
-        results = PluginRepository.searchAllPlugins(act, clean, if (selected == "All") null else selected)
+        searching = true; delay(350L)
+        results = PluginRepository.searchAllPlugins(act, clean, if (!multiProv || selected == "All") null else selected)
         searching = false
     }
 
@@ -118,7 +114,7 @@ private fun NetflixSearchScreen(act: AppCompatActivity, onOpen: (Media) -> Unit)
                 Icon(Icons.Default.Search, null, tint = Color(0xFF9A9AA8), modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Box(Modifier.weight(1f), Alignment.CenterStart) {
-                    if (query.isEmpty()) Text("Search games, shows, movies...", color = Color(0xFF8C8C98), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (query.isEmpty()) Text("Search shows, movies, anime...", color = Color(0xFF8C8C98), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     BasicTextField(
                         value = query, onValueChange = { query = it }, singleLine = true,
                         textStyle = TextStyle(color = Color.White, fontSize = 14.5.sp),
@@ -128,38 +124,31 @@ private fun NetflixSearchScreen(act: AppCompatActivity, onOpen: (Media) -> Unit)
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                if (query.isNotEmpty()) {
-                    Icon(Icons.Default.Close, "Clear", tint = Color(0xFFB8B8C2), modifier = Modifier.size(20.dp).clickable { query = "" })
-                }
+                if (query.isNotEmpty()) Icon(Icons.Default.Close, "Clear", tint = Color(0xFFB8B8C2), modifier = Modifier.size(20.dp).clickable { query = "" })
             }
         }
 
-        if (providers.size > 1) {
+        if (multiProv) {
             LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = padX, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(providers) { p ->
-                    val active = p == selected
-                    var foc by remember { mutableStateOf(false) }
+                    val active = p == selected; var foc by remember { mutableStateOf(false) }
                     Box(
                         Modifier.height(34.dp).graphicsLayer { val s = if (foc) 1.06f else 1f; scaleX = s; scaleY = s }
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (active) Color.White else Color(0x26FFFFFF))
+                            .clip(RoundedCornerShape(10.dp)).background(if (active) Color.White else Color(0x26FFFFFF))
                             .border(if (foc) 1.8.dp else 0.5.dp, if (foc) Color.White else Color(0x1EFFFFFF), RoundedCornerShape(10.dp))
-                            .onFocusChanged { foc = it.isFocused }.clickable { selected = p }
-                            .padding(horizontal = 14.dp),
+                            .onFocusChanged { foc = it.isFocused }.clickable { selected = p }.padding(horizontal = 14.dp),
                         Alignment.Center
                     ) { Text(p, color = if (active) Color.Black else Color.White, fontSize = 13.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold) }
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
 
         when {
             query.trim().isEmpty() -> {
                 Text("Recommended Shows & Movies", color = Color.White, fontSize = 17.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = padX, vertical = 8.dp))
                 if (topItems.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), Alignment.Center) {
-                        Text("Type a title to search across your extensions", color = Color(0xFF8C8C98), fontSize = 14.sp)
-                    }
+                    Box(Modifier.fillMaxSize(), Alignment.Center) { Text("Type a title to search", color = Color(0xFF8C8C98), fontSize = 14.sp) }
                 } else {
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = padX, end = padX, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(topItems.chunked(cols)) { row ->
@@ -167,8 +156,7 @@ private fun NetflixSearchScreen(act: AppCompatActivity, onOpen: (Media) -> Unit)
                                 row.forEach { media ->
                                     val (id, rawT, poster) = mediaInfo(media)
                                     val src = PluginRepository.getCachedItem(id)?.apiName
-                                    val title = realTitle(id, rawT, src)
-                                    SearchPosterCard(title, poster, null) { focus.clearFocus(); onOpen(media) }
+                                    SearchPosterCard(realTitle(id, rawT, src), poster, null) { focus.clearFocus(); onOpen(media) }
                                 }
                                 repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
                             }
@@ -180,7 +168,7 @@ private fun NetflixSearchScreen(act: AppCompatActivity, onOpen: (Media) -> Unit)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.5.dp)
                     Spacer(Modifier.height(10.dp))
-                    Text("Searching ${if (selected == "All") "all sources" else selected}...", color = Color(0xFF9A9AA8), fontSize = 13.sp)
+                    Text("Searching...", color = Color(0xFF9A9AA8), fontSize = 13.sp)
                 }
             }
             results.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) {
@@ -194,8 +182,7 @@ private fun NetflixSearchScreen(act: AppCompatActivity, onOpen: (Media) -> Unit)
                             row.forEach { media ->
                                 val (id, rawT, poster) = mediaInfo(media)
                                 val src = PluginRepository.getCachedItem(id)?.apiName
-                                val title = realTitle(id, rawT, src)
-                                SearchPosterCard(title, poster, if (selected == "All") src else null) { focus.clearFocus(); onOpen(media) }
+                                SearchPosterCard(realTitle(id, rawT, src), poster, if (multiProv && selected == "All") src else null) { focus.clearFocus(); onOpen(media) }
                             }
                             repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
                         }
@@ -218,10 +205,7 @@ private fun RowScope.SearchPosterCard(title: String, poster: String?, badge: Str
     ) {
         AsyncImage(poster, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         if (!badge.isNullOrBlank()) {
-            Text(
-                badge, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xB3000000)).padding(horizontal = 5.dp, vertical = 2.dp)
-            )
+            Text(badge, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xB3000000)).padding(horizontal = 5.dp, vertical = 2.dp))
         }
         if (title.isNotBlank()) {
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE608080D)))).padding(horizontal = 6.dp, vertical = 6.dp)) {
