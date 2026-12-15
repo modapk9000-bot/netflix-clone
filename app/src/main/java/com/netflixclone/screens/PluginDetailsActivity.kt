@@ -40,16 +40,12 @@ class PluginDetailsActivity : AppCompatActivity() {
         window.statusBarColor = android.graphics.Color.BLACK
         window.navigationBarColor = android.graphics.Color.BLACK
         val id = intent.getIntExtra("id", 0)
-        setContentView(ComposeView(this).apply {
-            setContent { DetailsUi(this@PluginDetailsActivity, id, intent.getStringExtra("t").orEmpty(), intent.getStringExtra("p")) }
-        })
+        setContentView(ComposeView(this).apply { setContent { DetailsUi(this@PluginDetailsActivity, id, intent.getStringExtra("t").orEmpty(), intent.getStringExtra("p")) } })
     }
 
     companion object {
         fun start(ctx: Context, mediaId: Int, title: String? = null, posterUrl: String? = null) {
-            ctx.startActivity(Intent(ctx, PluginDetailsActivity::class.java).apply {
-                putExtra("id", mediaId); putExtra("t", title); putExtra("p", posterUrl)
-            })
+            ctx.startActivity(Intent(ctx, PluginDetailsActivity::class.java).apply { putExtra("id", mediaId); putExtra("t", title); putExtra("p", posterUrl) })
         }
     }
 }
@@ -58,8 +54,7 @@ private val EP_REGEX = Regex("S(\\d+)\\s*E(\\d+)", RegexOption.IGNORE_CASE)
 
 @Composable
 private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: String?) {
-    val scope = rememberCoroutineScope()
-    val lifecycle = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope(); val lifecycle = LocalLifecycleOwner.current
     val cached = remember(id) { PluginRepository.getCachedItem(id) }
     val quick = remember(id) { PluginRepository.getQuickMeta(act, id) }
     var data by remember(id) { mutableStateOf(PluginRepository.getCachedDetails(id)) }
@@ -72,37 +67,30 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
     var inMyList by remember(id) { mutableStateOf(WatchHistoryStore.isInMyList(act, id)) }
     var rating by remember(id) { mutableStateOf(WatchHistoryStore.getRating(act, id)) }
     var showRate by remember { mutableStateOf(false) }
-    var resumeEntry by remember(id) { mutableStateOf(WatchHistoryStore.getContinueEntry(act, id)) }
+    var resume by remember(id) { mutableStateOf(WatchHistoryStore.getContinueEntry(act, id)) }
+    val dlVer = DownloadStore.version
 
     DisposableEffect(lifecycle, id) {
-        val obs = LifecycleEventObserver { _, e ->
-            if (e == Lifecycle.Event.ON_RESUME) {
-                inMyList = WatchHistoryStore.isInMyList(act, id); rating = WatchHistoryStore.getRating(act, id); resumeEntry = WatchHistoryStore.getContinueEntry(act, id)
-            }
-        }
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) { inMyList = WatchHistoryStore.isInMyList(act, id); rating = WatchHistoryStore.getRating(act, id); resume = WatchHistoryStore.getContinueEntry(act, id) } }
         lifecycle.lifecycle.addObserver(obs); onDispose { lifecycle.lifecycle.removeObserver(obs) }
     }
 
     LaunchedEffect(id, retryTick) {
         if (data != null && retryTick == 0) {
-            val savedEp = WatchHistoryStore.getContinueEntry(act, id)?.episodeLabel
-            season = savedEp?.let { EP_REGEX.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() } ?: (data!!.episodes.map { it.season ?: 1 }.minOrNull() ?: 1)
+            season = WatchHistoryStore.getContinueEntry(act, id)?.episodeLabel?.let { EP_REGEX.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() } ?: (data!!.episodes.map { it.season ?: 1 }.minOrNull() ?: 1)
             loading = false; return@LaunchedEffect
         }
         loading = true; err = null
         PluginRepository.loadMediaDetails(act, id, true).onSuccess { res ->
             data = res
-            val savedEp = WatchHistoryStore.getContinueEntry(act, id)?.episodeLabel
-            season = savedEp?.let { EP_REGEX.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() } ?: (res.episodes.map { it.season ?: 1 }.minOrNull() ?: 1)
+            season = WatchHistoryStore.getContinueEntry(act, id)?.episodeLabel?.let { EP_REGEX.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() } ?: (res.episodes.map { it.season ?: 1 }.minOrNull() ?: 1)
             tab = if (res.isSeries && res.episodes.isNotEmpty()) 0 else 1
         }.onFailure { err = it.message ?: "Failed to load" }
         loading = false
     }
 
     val apiName = cached?.apiName?.takeIf { it.isNotBlank() }
-    val title = data?.title?.takeIf { it.isNotBlank() } ?: quick?.title?.takeIf { it.isNotBlank() }
-        ?: cached?.title?.takeIf { it.isNotBlank() && !it.equals(apiName, true) }
-        ?: fTitle.takeIf { it.isNotBlank() && !it.equals(apiName, true) } ?: ""
+    val title = data?.title?.takeIf { it.isNotBlank() } ?: quick?.title?.takeIf { it.isNotBlank() } ?: cached?.title?.takeIf { it.isNotBlank() && !it.equals(apiName, true) } ?: fTitle.takeIf { it.isNotBlank() && !it.equals(apiName, true) } ?: ""
     val playTitle = title.ifBlank { "Netflix" }
     val hero = PluginRepository.toBackdropUrl(data?.backdropUrl ?: quick?.backdropUrl ?: data?.posterUrl ?: cached?.posterUrl ?: fPoster)
     val posterSave = data?.posterUrl ?: quick?.posterUrl ?: cached?.posterUrl ?: fPoster
@@ -113,126 +101,112 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
     val recs = data?.recommendations.orEmpty()
 
     fun savedEntry() = SavedMediaEntry(id, playTitle, cached?.url.orEmpty(), apiName.orEmpty(), posterSave, isSeries)
-
-    fun openPlayer(link: ExtractorLink, label: String, epTag: String?) {
-        PluginRepository.lastStreamHeaders = buildMap { putAll(link.headers); if (link.referer.isNotBlank() && !containsKey("Referer")) put("Referer", link.referer) }
-        PlayerActivity.start(act, label, link.url, mediaId = id, episodeLabel = epTag, posterUrl = posterSave, isSeries = isSeries)
+    fun openPlayer(l: ExtractorLink, lbl: String, ep: String?) {
+        PluginRepository.lastStreamHeaders = buildMap { putAll(l.headers); if (l.referer.isNotBlank() && !containsKey("Referer")) put("Referer", l.referer) }
+        PlayerActivity.start(act, lbl, l.url, mediaId = id, episodeLabel = ep, posterUrl = posterSave, isSeries = isSeries)
     }
 
-    fun play(url: String?, label: String, epTag: String?, pick: Boolean) {
-        if (busy || url.isNullOrBlank()) return
-        busy = true
+    fun play(url: String?, lbl: String, ep: String?, pick: Boolean) {
+        if (busy || url.isNullOrBlank()) return; busy = true
         scope.launch {
             val res = PluginRepository.extractPlayableLinks(act, id, url); busy = false
             res.onSuccess { links ->
                 if (pick && links.size > 1) {
                     val items = links.map { l -> l.name.ifBlank { "Server" } + if (l.quality > 0) " (${l.quality}p)" else "" }.toTypedArray()
-                    AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Select Server").setItems(items) { _, i -> openPlayer(links[i], label, epTag) }.show()
-                } else openPlayer(links.first(), label, epTag)
+                    AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Select Server").setItems(items) { _, i -> openPlayer(links[i], lbl, ep) }.show()
+                } else openPlayer(links.first(), lbl, ep)
             }.onFailure { Toast.makeText(act, it.message ?: "No stream", Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    fun startDownload(dataUrl: String?, epTag: String?) {
+        if (busy || dataUrl.isNullOrBlank()) return; busy = true; Toast.makeText(act, "Preparing download...", Toast.LENGTH_SHORT).show()
+        scope.launch {
+            val res = PluginRepository.extractPlayableLinks(act, id, dataUrl); busy = false
+            res.onSuccess { links ->
+                val b = links.first(); val hdrs = buildMap { putAll(b.headers); if (b.referer.isNotBlank() && !containsKey("Referer")) put("Referer", b.referer) }
+                val s = DownloadStore.enqueueDownload(act, id, playTitle, epTag, posterSave, hero, b.url, dataUrl, apiName.orEmpty(), isSeries, b.quality, hdrs)
+                Toast.makeText(act, if (s.isDirectFile) "Downloading ${epTag ?: playTitle}..." else "Saved ${epTag ?: playTitle} to Downloads", Toast.LENGTH_SHORT).show()
+            }.onFailure { Toast.makeText(act, it.message ?: "Download failed", Toast.LENGTH_LONG).show() }
         }
     }
 
     fun primaryEp(): Pair<Episode?, String?> {
         if (!isSeries) return null to null
-        resumeEntry?.episodeLabel?.let { EP_REGEX.find(it) }?.let { m ->
+        resume?.episodeLabel?.let { EP_REGEX.find(it) }?.let { m ->
             val s = m.groupValues[1].toIntOrNull(); val e = m.groupValues[2].toIntOrNull()
             eps.firstOrNull { (it.season ?: 1) == s && it.episode == e }?.let { return it to "S$s E$e" }
         }
         val f = curEps.firstOrNull(); return f to f?.let { "S$season E${it.episode ?: 1}" }
     }
 
-    fun playTop(pick: Boolean) {
-        val (ep, tag) = primaryEp()
-        play(ep?.data ?: data?.movieDataUrl, if (tag != null) "$playTitle $tag" else playTitle, tag, pick)
-    }
+    fun playTop(pick: Boolean) { val (ep, tag) = primaryEp(); play(ep?.data ?: data?.movieDataUrl, if (tag != null) "$playTitle $tag" else playTitle, tag, pick) }
+    fun dlTop() { val (ep, tag) = primaryEp(); startDownload(ep?.data ?: data?.movieDataUrl, tag) }
 
     LazyColumn(Modifier.fillMaxSize().background(Color.Black), contentPadding = PaddingValues(bottom = 28.dp)) {
-        item { DetailsHeroBanner(hero, title, !loading && data != null, { act.finish() }) { playTop(false) } }
+        item { DetailsHeroBanner(hero, title, !loading && data != null, { act.finish() }, { TabSignals.openCast(act) }, { playTop(true) }) { playTop(false) } }
         item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                if (data != null || quick != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("N ", color = Color(0xFFE50914), fontSize = 14.sp, fontWeight = FontWeight.Black)
-                        Text(if (isSeries) "SERIES" else "FILM", color = Color(0xFFB8B8C2), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                    }
+                if (data != null || quick != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("N ", color = Color(0xFFE50914), fontSize = 14.sp, fontWeight = FontWeight.Black)
+                    Text(if (isSeries) "SERIES" else "FILM", color = Color(0xFFB8B8C2), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                 }
                 if (title.isNotBlank()) Text(title, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                if (data != null || quick != null) {
-                    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        (data?.year ?: quick?.year)?.let { Text("$it", color = Color(0xFFB8B8C2), fontSize = 13.sp) }
-                        if (isSeries && seasons.isNotEmpty()) Text("${seasons.size} ${if (seasons.size == 1) "Season" else "Seasons"}", color = Color(0xFFB8B8C2), fontSize = 13.sp)
-                        Text("HD", color = Color.White, fontSize = 10.sp, modifier = Modifier.border(1.dp, Color(0xFF6A6A74), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
-                        (data?.ratingText ?: quick?.ratingText)?.let { Text("★ $it", color = Color(0xFF46D369), fontSize = 13.sp, fontWeight = FontWeight.Bold) }
-                        data?.durationMins?.takeIf { it > 0 }?.let { m -> Text(if (m >= 60) "${m / 60}h ${m % 60}m" else "${m}m", color = Color(0xFFB8B8C2), fontSize = 13.sp) }
-                    }
+                if (data != null || quick != null) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    (data?.year ?: quick?.year)?.let { Text("$it", color = Color(0xFFB8B8C2), fontSize = 13.sp) }
+                    if (isSeries && seasons.isNotEmpty()) Text("${seasons.size} ${if (seasons.size == 1) "Season" else "Seasons"}", color = Color(0xFFB8B8C2), fontSize = 13.sp)
+                    Text("HD", color = Color.White, fontSize = 10.sp, modifier = Modifier.border(1.dp, Color(0xFF6A6A74), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
+                    (data?.ratingText ?: quick?.ratingText)?.let { Text("★ $it", color = Color(0xFF46D369), fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+                    data?.durationMins?.takeIf { it > 0 }?.let { m -> Text(if (m >= 60) "${m / 60}h ${m % 60}m" else "${m}m", color = Color(0xFFB8B8C2), fontSize = 13.sp) }
                 }
                 Spacer(Modifier.height(14.dp))
                 when {
                     loading -> Row(Modifier.fillMaxWidth().padding(vertical = 24.dp), Arrangement.Center, Alignment.CenterVertically) {
-                        CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
-                        Text("  Loading details...", color = Color(0xFFB8B8C2), fontSize = 14.sp)
+                        CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp)); Text("  Loading details...", color = Color(0xFFB8B8C2), fontSize = 14.sp)
                     }
                     err != null -> Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(err.orEmpty(), color = Color(0xFFFF6B6B), fontSize = 13.sp)
-                        Spacer(Modifier.height(10.dp))
+                        Text(err.orEmpty(), color = Color(0xFFFF6B6B), fontSize = 13.sp); Spacer(Modifier.height(10.dp))
                         Row(Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFFE50914)).clickable { retryTick++ }.padding(horizontal = 20.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Refresh, null, tint = Color.White, modifier = Modifier.size(18.dp)); Text("  Retry", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                     else -> {
-                        val (_, epTag) = primaryEp()
-                        val hasRes = (resumeEntry?.positionMs ?: 0L) > 5_000L
-                        val btnText = when {
-                            busy -> " Extracting..."
-                            hasRes && epTag != null -> " Resume $epTag"
-                            hasRes -> " Resume (${WatchHistoryStore.formatTime(resumeEntry!!.positionMs)})"
-                            epTag != null -> " Play $epTag"
-                            else -> " Play"
-                        }
-                        DetailsPlayButtons(btnText, if (hasRes) resumeEntry?.progress else null, busy, { playTop(false) }) { playTop(true) }
+                        val (_, epTag) = primaryEp(); val hasRes = (resume?.positionMs ?: 0L) > 5_000L
+                        val topDl = remember(id, epTag, dlVer) { DownloadStore.isDownloaded(act, id, epTag) }
+                        val btnText = when { busy -> " Extracting..."; hasRes && epTag != null -> " Resume $epTag"; hasRes -> " Resume (${WatchHistoryStore.formatTime(resume!!.positionMs)})"; epTag != null -> " Play $epTag"; else -> " Play" }
+                        val dlText = when { topDl -> "Downloaded"; epTag != null -> "Download ${epTag.replace(" ", ":")}"; else -> "Download" }
+                        DetailsPlayButtons(btnText, dlText, topDl, if (hasRes) resume?.progress else null, busy, { playTop(false) }) { dlTop() }
                         data?.tags?.take(5)?.takeIf { it.isNotEmpty() }?.let { Text(it.joinToString("  •  "), color = Color(0xFFDADAE0), fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp)) }
                         data?.plot?.takeIf { it.isNotBlank() }?.let { Text(it, color = Color(0xFFE6E6EC), fontSize = 13.5.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 6.dp)) }
                         data?.actors?.take(6)?.takeIf { it.isNotEmpty() }?.let { Text("Starring: ${it.joinToString(", ")}", color = Color(0xFF9A9AA6), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp)) }
                         DetailsActionSection(
-                            inMyList, rating, showRate,
-                            onToggleList = {
-                                inMyList = WatchHistoryStore.toggleMyList(act, savedEntry())
-                                Toast.makeText(act, if (inMyList) "Added to My List" else "Removed from My List", Toast.LENGTH_SHORT).show()
-                            },
-                            onToggleRateMenu = { showRate = !showRate },
+                            inMyList, rating, showRate, if (isSeries) "Download S$season" else "Download", topDl,
+                            onToggleList = { inMyList = WatchHistoryStore.toggleMyList(act, savedEntry()); Toast.makeText(act, if (inMyList) "Added to My List" else "Removed from My List", Toast.LENGTH_SHORT).show() },
+                            onToggleRateMenu = { showRate = !showRate }, onDismissRate = { showRate = false },
                             onSelectRate = { r -> rating = WatchHistoryStore.setRating(act, savedEntry(), r); showRate = false },
                             onShare = { act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Watch $playTitle on Netflix") }, "Share")) },
-                            onServers = { playTop(true) }
+                            onDownload = { dlTop() }
                         )
                     }
                 }
             }
         }
         if (!loading && data != null && (eps.isNotEmpty() || recs.isNotEmpty())) {
-            item {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                    if (eps.isNotEmpty()) DetailsTabBtn("Episodes", tab == 0) { tab = 0 }
-                    if (recs.isNotEmpty()) DetailsTabBtn("More Like This", tab == 1) { tab = 1 }
-                }
-            }
+            item { Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) { if (eps.isNotEmpty()) DetailsTabBtn("Episodes", tab == 0) { tab = 0 }; if (recs.isNotEmpty()) DetailsTabBtn("More Like This", tab == 1) { tab = 1 } } }
             if (tab == 0 && eps.isNotEmpty()) {
-                if (seasons.size > 1) {
-                    item {
-                        Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF26262E)).clickable {
-                            AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Select Season").setItems(seasons.map { "Season $it" }.toTypedArray()) { _, i -> season = seasons[i] }.show()
-                        }.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Season $season", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold); Icon(Icons.Default.KeyboardArrowDown, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        }
+                if (seasons.size > 1) item {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF26262E)).clickable {
+                        AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Select Season").setItems(seasons.map { "Season $it" }.toTypedArray()) { _, i -> season = seasons[i] }.show()
+                    }.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Season $season", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold); Icon(Icons.Default.KeyboardArrowDown, null, tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                 }
                 itemsIndexed(curEps) { i, ep ->
                     val epTag = "S$season E${ep.episode ?: (i + 1)}"
-                    DetailsEpRow(i, ep, hero, { play(ep.data, "$playTitle $epTag", epTag, false) }, { play(ep.data, "$playTitle $epTag", epTag, true) })
+                    DetailsEpRow(i, ep, hero, remember(id, epTag, dlVer) { DownloadStore.isDownloaded(act, id, epTag) }, { play(ep.data, "$playTitle $epTag", epTag, false) }) { startDownload(ep.data, epTag) }
                 }
-            } else if (recs.isNotEmpty()) {
-                itemsIndexed(recs.chunked(3)) { _, row -> DetailsRecRow(row) { rid, rt, rp -> PluginDetailsActivity.start(act, rid, rt, rp) } }
-            }
+            } else if (recs.isNotEmpty()) itemsIndexed(recs.chunked(3)) { _, row -> DetailsRecRow(row) { rid, rt, rp -> PluginDetailsActivity.start(act, rid, rt, rp) } }
         }
     }
 }
+
