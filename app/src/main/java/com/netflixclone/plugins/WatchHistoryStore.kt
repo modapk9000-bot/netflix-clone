@@ -21,10 +21,17 @@ data class SavedMediaEntry(
 }
 
 object WatchHistoryStore {
+    const val RATING_DISLIKE = -1
+    const val RATING_NONE = 0
+    const val RATING_LIKE = 1
+    const val RATING_LOVE = 2
+
     private const val PREFS = "nightflix_user_library"
     private const val KEY_MY_LIST = "my_list_v1"
     private const val KEY_CONTINUE = "continue_watching_v1"
+    private const val KEY_LIKED = "liked_list_v1"
     private const val KEY_POS_PREFIX = "pos_"
+    private const val KEY_RATE_PREFIX = "rate_"
     private const val MAX_ITEMS = 30
 
     private fun prefs(ctx: Context) =
@@ -40,12 +47,32 @@ object WatchHistoryStore {
         if (entry.mediaId == 0) return false
         val list = getMyList(ctx).toMutableList()
         val existed = list.removeAll { it.mediaId == entry.mediaId }
-        if (!existed) {
-            list.add(0, entry.copy(updatedAt = System.currentTimeMillis()))
-        }
+        if (!existed) list.add(0, entry.copy(updatedAt = System.currentTimeMillis()))
         prefs(ctx).edit().putString(KEY_MY_LIST, encodeList(list.take(MAX_ITEMS))).apply()
         return !existed
     }
+
+    fun getRating(ctx: Context, mediaId: Int): Int =
+        if (mediaId == 0) RATING_NONE else prefs(ctx).getInt("$KEY_RATE_PREFIX$mediaId", RATING_NONE)
+
+    fun setRating(ctx: Context, entry: SavedMediaEntry, rating: Int): Int {
+        if (entry.mediaId == 0) return RATING_NONE
+        val cur = getRating(ctx, entry.mediaId)
+        val next = if (cur == rating) RATING_NONE else rating
+        val p = prefs(ctx)
+        if (next == RATING_NONE) p.edit().remove("$KEY_RATE_PREFIX${entry.mediaId}").apply()
+        else p.edit().putInt("$KEY_RATE_PREFIX${entry.mediaId}", next).apply()
+
+        val liked = getLikedList(ctx).filterNot { it.mediaId == entry.mediaId }.toMutableList()
+        if (next == RATING_LIKE || next == RATING_LOVE) {
+            liked.add(0, entry.copy(updatedAt = System.currentTimeMillis()))
+        }
+        p.edit().putString(KEY_LIKED, encodeList(liked.take(MAX_ITEMS))).apply()
+        return next
+    }
+
+    fun getLikedList(ctx: Context): List<SavedMediaEntry> =
+        decodeList(prefs(ctx).getString(KEY_LIKED, null)).sortedByDescending { it.updatedAt }
 
     fun getContinueWatching(ctx: Context): List<SavedMediaEntry> =
         decodeList(prefs(ctx).getString(KEY_CONTINUE, null)).sortedByDescending { it.updatedAt }
@@ -58,10 +85,8 @@ object WatchHistoryStore {
         prefs(ctx).edit().putString(KEY_CONTINUE, encodeList(list)).apply()
     }
 
-    fun getResumePosition(ctx: Context, mediaId: Int, episodeLabel: String? = null): Long {
-        if (mediaId == 0) return 0L
-        return prefs(ctx).getLong(posKey(mediaId, episodeLabel), 0L)
-    }
+    fun getResumePosition(ctx: Context, mediaId: Int, episodeLabel: String? = null): Long =
+        if (mediaId == 0) 0L else prefs(ctx).getLong(posKey(mediaId, episodeLabel), 0L)
 
     fun saveProgress(
         ctx: Context,
@@ -124,16 +149,9 @@ object WatchHistoryStore {
         val arr = JSONArray()
         items.forEach { e ->
             arr.put(JSONObject().apply {
-                put("id", e.mediaId)
-                put("t", e.title)
-                put("u", e.url)
-                put("a", e.apiName)
-                put("p", e.posterUrl.orEmpty())
-                put("s", e.isSeries)
-                put("ep", e.episodeLabel.orEmpty())
-                put("pos", e.positionMs)
-                put("dur", e.durationMs)
-                put("ts", e.updatedAt)
+                put("id", e.mediaId); put("t", e.title); put("u", e.url); put("a", e.apiName)
+                put("p", e.posterUrl.orEmpty()); put("s", e.isSeries); put("ep", e.episodeLabel.orEmpty())
+                put("pos", e.positionMs); put("dur", e.durationMs); put("ts", e.updatedAt)
             })
         }
         return arr.toString()
@@ -146,22 +164,16 @@ object WatchHistoryStore {
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
-                    val id = o.optInt("id", 0)
-                    if (id == 0) continue
+                    val id = o.optInt("id", 0); if (id == 0) continue
                     add(SavedMediaEntry(
-                        mediaId = id,
-                        title = o.optString("t", ""),
-                        url = o.optString("u", ""),
-                        apiName = o.optString("a", ""),
-                        posterUrl = o.optString("p", "").ifBlank { null },
-                        isSeries = o.optBoolean("s", false),
-                        episodeLabel = o.optString("ep", "").ifBlank { null },
-                        positionMs = o.optLong("pos", 0L),
-                        durationMs = o.optLong("dur", 0L),
-                        updatedAt = o.optLong("ts", 0L)
+                        id, o.optString("t", ""), o.optString("u", ""), o.optString("a", ""),
+                        o.optString("p", "").ifBlank { null }, o.optBoolean("s", false),
+                        o.optString("ep", "").ifBlank { null }, o.optLong("pos", 0L),
+                        o.optLong("dur", 0L), o.optLong("ts", 0L)
                     ))
                 }
             }
         }.getOrDefault(emptyList())
     }
 }
+
