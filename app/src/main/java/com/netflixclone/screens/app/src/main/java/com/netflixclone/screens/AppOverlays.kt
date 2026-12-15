@@ -47,22 +47,24 @@ internal fun NotificationsSheet(act: FragmentActivity, onClose: () -> Unit) {
                         else -> Triple(0, "", null)
                     }
                     val qm = remember(id) { PluginRepository.getQuickMeta(act, id) }
-                    val title = qm?.title?.takeIf { it.isNotBlank() } ?: rawT.takeIf { !it.equals("Netflix", true) } ?: "New Arrival"
-                    val thumb = poster?.replace("/poster/v/", "/poster/h/", true)
+                    val realTitle = qm?.title?.takeIf { it.isNotBlank() } ?: rawT.takeIf { it.isNotBlank() && !it.equals("Netflix", true) }
+                    val thumb = PluginRepository.toBackdropUrl(poster) ?: poster
                     var f by remember { mutableStateOf(false) }
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFF14141C))
                             .border(if (f) 1.5.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
                             .onFocusChanged { f = it.isFocused }
-                            .clickable { onClose(); PluginDetailsActivity.start(act, id, title, poster) }.padding(10.dp),
+                            .clickable { onClose(); PluginDetailsActivity.start(act, id, realTitle.orEmpty(), poster) }.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        AsyncImage(thumb, title, Modifier.width(114.dp).height(64.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1E1E28)), contentScale = ContentScale.Crop)
+                        AsyncImage(thumb, realTitle ?: "New Arrival", Modifier.width(120.dp).height(68.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1E1E28)), contentScale = ContentScale.Crop)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("New Arrival", color = Color(0xFFE50914), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            Text(title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-                            Text("Now streaming on Netflix", color = Color(0xFF9A9AA8), fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+                            if (!realTitle.isNullOrBlank()) {
+                                Text(realTitle, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                            }
+                            Text("Now streaming on Netflix", color = Color(0xFF9A9AA8), fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp))
                         }
                     }
                 }
