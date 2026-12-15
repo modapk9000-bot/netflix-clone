@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
@@ -60,8 +59,7 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
     var data by remember(id) { mutableStateOf(PluginRepository.getCachedDetails(id)) }
     var loading by remember(id) { mutableStateOf(data == null) }
     var err by remember { mutableStateOf<String?>(null) }
-    var retryTick by remember { mutableStateOf(0) }
-    var busy by remember { mutableStateOf(false) }
+    var retryTick by remember { mutableStateOf(0) }; var busy by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(if (data?.isSeries == true && data?.episodes.orEmpty().isNotEmpty()) 0 else 1) }
     var season by remember { mutableStateOf(1) }
     var inMyList by remember(id) { mutableStateOf(WatchHistoryStore.isInMyList(act, id)) }
@@ -120,13 +118,17 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
     }
 
     fun startDownload(dataUrl: String?, epTag: String?) {
-        if (busy || dataUrl.isNullOrBlank()) return; busy = true; Toast.makeText(act, "Preparing download...", Toast.LENGTH_SHORT).show()
+        if (busy || dataUrl.isNullOrBlank()) return
+        val (st, pct) = DownloadStore.getState(act, id, epTag)
+        if (st == DownloadState.DOWNLOADING) { Toast.makeText(act, "Downloading ${epTag ?: playTitle} ($pct%)...", Toast.LENGTH_SHORT).show(); return }
+        if (st == DownloadState.COMPLETED) { Toast.makeText(act, "${epTag ?: playTitle} already downloaded", Toast.LENGTH_SHORT).show(); return }
+        busy = true; Toast.makeText(act, "Preparing download...", Toast.LENGTH_SHORT).show()
         scope.launch {
             val res = PluginRepository.extractPlayableLinks(act, id, dataUrl); busy = false
             res.onSuccess { links ->
                 val b = links.first(); val hdrs = buildMap { putAll(b.headers); if (b.referer.isNotBlank() && !containsKey("Referer")) put("Referer", b.referer) }
-                val s = DownloadStore.enqueueDownload(act, id, playTitle, epTag, posterSave, hero, b.url, dataUrl, apiName.orEmpty(), isSeries, b.quality, hdrs)
-                Toast.makeText(act, if (s.isDirectFile) "Downloading ${epTag ?: playTitle}..." else "Saved ${epTag ?: playTitle} to Downloads", Toast.LENGTH_SHORT).show()
+                DownloadStore.enqueueDownload(act, id, playTitle, epTag, posterSave, hero, b.url, dataUrl, apiName.orEmpty(), isSeries, b.quality, hdrs, PluginRepository.lastSubtitles)
+                Toast.makeText(act, "Downloading ${epTag ?: playTitle}...", Toast.LENGTH_SHORT).show()
             }.onFailure { Toast.makeText(act, it.message ?: "Download failed", Toast.LENGTH_LONG).show() }
         }
     }
@@ -161,9 +163,7 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
                 }
                 Spacer(Modifier.height(14.dp))
                 when {
-                    loading -> Row(Modifier.fillMaxWidth().padding(vertical = 24.dp), Arrangement.Center, Alignment.CenterVertically) {
-                        CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp)); Text("  Loading details...", color = Color(0xFFB8B8C2), fontSize = 14.sp)
-                    }
+                    loading -> DetailsSkeletonBlock()
                     err != null -> Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(err.orEmpty(), color = Color(0xFFFF6B6B), fontSize = 13.sp); Spacer(Modifier.height(10.dp))
                         Row(Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFFE50914)).clickable { retryTick++ }.padding(horizontal = 20.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -172,20 +172,21 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
                     }
                     else -> {
                         val (_, epTag) = primaryEp(); val hasRes = (resume?.positionMs ?: 0L) > 5_000L
-                        val topDl = remember(id, epTag, dlVer) { DownloadStore.isDownloaded(act, id, epTag) }
-                        val btnText = when { busy -> " Extracting..."; hasRes && epTag != null -> " Resume $epTag"; hasRes -> " Resume (${WatchHistoryStore.formatTime(resume!!.positionMs)})"; epTag != null -> " Play $epTag"; else -> " Play" }
-                        val dlText = when { topDl -> "Downloaded"; epTag != null -> "Download ${epTag.replace(" ", ":")}"; else -> "Download" }
-                        DetailsPlayButtons(btnText, dlText, topDl, if (hasRes) resume?.progress else null, busy, { playTop(false) }) { dlTop() }
+                        val liveTop = DownloadStore.progressMap[DownloadStore.makeKey(id, epTag)]
+                        val (topSt, topPct) = remember(id, epTag, dlVer, liveTop) { DownloadStore.getState(act, id, epTag) }
+                        val btnTxt = when { busy -> " Extracting..."; hasRes && epTag != null -> " Resume $epTag"; hasRes -> " Resume (${WatchHistoryStore.formatTime(resume!!.positionMs)})"; epTag != null -> " Play $epTag"; else -> " Play" }
+                        val dlTxt = when (topSt) { DownloadState.COMPLETED -> "Downloaded"; DownloadState.DOWNLOADING -> if (topPct > 0) "Downloading $topPct%" else "Downloading..."; else -> if (epTag != null) "Download ${epTag.replace(" ", ":")}" else "Download" }
+                        DetailsPlayButtons(btnTxt, dlTxt, topSt, if (hasRes) resume?.progress else null, busy, { playTop(false) }) { dlTop() }
                         data?.tags?.take(5)?.takeIf { it.isNotEmpty() }?.let { Text(it.joinToString("  •  "), color = Color(0xFFDADAE0), fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp)) }
                         data?.plot?.takeIf { it.isNotBlank() }?.let { Text(it, color = Color(0xFFE6E6EC), fontSize = 13.5.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 6.dp)) }
                         data?.actors?.take(6)?.takeIf { it.isNotEmpty() }?.let { Text("Starring: ${it.joinToString(", ")}", color = Color(0xFF9A9AA6), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp)) }
                         DetailsActionSection(
-                            inMyList, rating, showRate, if (isSeries) "Download S$season" else "Download", topDl,
-                            onToggleList = { inMyList = WatchHistoryStore.toggleMyList(act, savedEntry()); Toast.makeText(act, if (inMyList) "Added to My List" else "Removed from My List", Toast.LENGTH_SHORT).show() },
-                            onToggleRateMenu = { showRate = !showRate }, onDismissRate = { showRate = false },
-                            onSelectRate = { r -> rating = WatchHistoryStore.setRating(act, savedEntry(), r); showRate = false },
-                            onShare = { act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Watch $playTitle on Netflix") }, "Share")) },
-                            onDownload = { dlTop() }
+                            inMyList, rating, showRate, if (topSt == DownloadState.DOWNLOADING) "$topPct%" else if (isSeries) "Download S$season" else "Download", topSt,
+                            { inMyList = WatchHistoryStore.toggleMyList(act, savedEntry()); Toast.makeText(act, if (inMyList) "Added to My List" else "Removed from My List", Toast.LENGTH_SHORT).show() },
+                            { showRate = !showRate }, { showRate = false },
+                            { r -> rating = WatchHistoryStore.setRating(act, savedEntry(), r); showRate = false },
+                            { act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Watch $playTitle on Netflix") }, "Share")) },
+                            { dlTop() }
                         )
                     }
                 }
@@ -203,7 +204,9 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
                 }
                 itemsIndexed(curEps) { i, ep ->
                     val epTag = "S$season E${ep.episode ?: (i + 1)}"
-                    DetailsEpRow(i, ep, hero, remember(id, epTag, dlVer) { DownloadStore.isDownloaded(act, id, epTag) }, { play(ep.data, "$playTitle $epTag", epTag, false) }) { startDownload(ep.data, epTag) }
+                    val epProg = DownloadStore.progressMap[DownloadStore.makeKey(id, epTag)]
+                    val (epSt, epPct) = remember(id, epTag, dlVer, epProg) { DownloadStore.getState(act, id, epTag) }
+                    DetailsEpRow(i, ep, hero, epSt, epPct, { play(ep.data, "$playTitle $epTag", epTag, false) }) { startDownload(ep.data, epTag) }
                 }
             } else if (recs.isNotEmpty()) itemsIndexed(recs.chunked(3)) { _, row -> DetailsRecRow(row) { rid, rt, rp -> PluginDetailsActivity.start(act, rid, rt, rp) } }
         }
