@@ -26,12 +26,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.fragment.app.FragmentActivity
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -114,13 +117,16 @@ object ProfileStore {
 
 @Composable
 fun ProfileAvatarBox(profile: UserProfile, sizeDp: Dp, bordered: Boolean = false, radiusDp: Dp? = null) {
+    val ctx = LocalContext.current
     val (top, bot) = ProfileStore.avatarColors(profile)
     val rad = radiusDp ?: if (sizeDp > 40.dp) 8.dp else if (sizeDp > 26.dp) 6.dp else 5.dp
+    val url = ProfileStore.avatarUrl(profile)
+    val req = remember(url) { ImageRequest.Builder(ctx).data(url).memoryCachePolicy(CachePolicy.ENABLED).diskCachePolicy(CachePolicy.ENABLED).crossfade(false).build() }
     Box(
         Modifier.size(sizeDp).clip(RoundedCornerShape(rad)).background(Brush.linearGradient(listOf(top, bot)))
             .border(if (bordered) 2.dp else 0.dp, if (bordered) Color.White else Color.Transparent, RoundedCornerShape(rad)),
         Alignment.Center
-    ) { AsyncImage(ProfileStore.avatarUrl(profile), profile.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+    ) { AsyncImage(req, profile.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
 }
 
 @Composable
@@ -136,31 +142,43 @@ fun WhoIsWatchingOverlay(act: FragmentActivity, onSelected: () -> Unit) {
     var stage by remember { mutableStateOf(0) }
     val posMap = remember { mutableStateMapOf<String, Offset>() }
 
-    val animX = remember { Animatable(0f) }; val animY = remember { Animatable(0f) }; val animSize = remember { Animatable(avatarPx) }
-    val gridAlpha by animateFloatAsState(if (stage >= 1) 0f else 1f, tween(450))
-    val gridScale by animateFloatAsState(if (stage >= 1) 0.9f else 1f, tween(600))
-    val bgAlpha by animateFloatAsState(if (stage >= 3) 0f else 1f, tween(320))
-    val spinAlpha by animateFloatAsState(if (stage == 2) 1f else 0f, tween(250))
-    val spinDeg by rememberInfiniteTransition().animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing)))
+    val tx = remember { Animatable(0f) }
+    val ty = remember { Animatable(0f) }
+    val sc = remember { Animatable(1f) }
+    val avAlpha = remember { Animatable(1f) }
+    val gridAlpha by animateFloatAsState(if (stage >= 1) 0f else 1f, tween(260, easing = FastOutSlowInEasing))
+    val gridScale by animateFloatAsState(if (stage >= 1) 0.92f else 1f, tween(300, easing = FastOutSlowInEasing))
+    val bgAlpha by animateFloatAsState(if (stage >= 3) 0f else 1f, tween(300, easing = FastOutSlowInEasing))
+    val spinAlpha by animateFloatAsState(if (stage == 2) 1f else 0f, tween(180))
+    val spinDeg by rememberInfiniteTransition().animateFloat(0f, 360f, infiniteRepeatable(tween(750, easing = LinearEasing)))
 
     LaunchedEffect(picked) {
         val prof = picked ?: return@LaunchedEffect
         val start = posMap[prof.id] ?: Offset((screenW - avatarPx) / 2f, (screenH - avatarPx) / 2f)
-        animX.snapTo(start.x); animY.snapTo(start.y); animSize.snapTo(avatarPx); stage = 1
-        val big = (screenW * if (isTv) 0.22f else 0.44f).coerceAtLeast(avatarPx * 1.4f)
-        val cx = (screenW - big) / 2f; val cy = (screenH - big) / 2f - with(density) { 42.dp.toPx() }
-        val sp = spring<Float>(0.72f, 140f)
+        tx.snapTo(start.x); ty.snapTo(start.y); sc.snapTo(1f); avAlpha.snapTo(1f)
+        stage = 1
+        val centerX = (screenW - avatarPx) / 2f
+        val centerY = (screenH - avatarPx) / 2f - with(density) { 44.dp.toPx() }
+        val zoomScale = if (isTv) 1.45f else 1.72f
+        val zoomSpec = tween<Float>(340, easing = FastOutSlowInEasing)
         coroutineScope {
-            launch { animX.animateTo(cx, sp) }; launch { animY.animateTo(cy, sp) }
-            launch { animSize.animateTo(big, sp) }; launch { delay(550L); stage = 2 }
+            launch { tx.animateTo(centerX, zoomSpec) }
+            launch { ty.animateTo(centerY, zoomSpec) }
+            launch { sc.animateTo(zoomScale, zoomSpec) }
         }
-        delay(950L); stage = 3
-        val mini = with(density) { 24.dp.toPx() }
-        val tx = screenW - with(density) { if (isTv) 220.dp.toPx() else 74.dp.toPx() }
-        val ty = screenH - with(density) { 64.dp.toPx() }
-        val fly = spring<Float>(0.82f, 170f)
-        coroutineScope { launch { animX.animateTo(tx, fly) }; launch { animY.animateTo(ty, fly) }; launch { animSize.animateTo(mini, fly) } }
-        delay(80L); onSelected()
+        stage = 2
+        delay(420L)
+        stage = 3
+        val destX = screenW - with(density) { if (isTv) 210.dp.toPx() else 74.dp.toPx() } - avatarPx / 2f
+        val destY = screenH - with(density) { 62.dp.toPx() } - avatarPx / 2f
+        val flySpec = tween<Float>(320, easing = FastOutSlowInEasing)
+        coroutineScope {
+            launch { tx.animateTo(destX, flySpec) }
+            launch { ty.animateTo(destY, flySpec) }
+            launch { sc.animateTo(24f / avatarDp.value, flySpec) }
+            launch { delay(220L); avAlpha.animateTo(0f, tween(100)) }
+        }
+        onSelected()
     }
 
     fun openDialog(existing: UserProfile?) {
@@ -174,43 +192,47 @@ fun WhoIsWatchingOverlay(act: FragmentActivity, onSelected: () -> Unit) {
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = bgAlpha))) {
-        Column(Modifier.fillMaxSize().alpha(gridAlpha).graphicsLayer { scaleX = gridScale; scaleY = gridScale }.statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 20.dp)) {
-                Text(if (editMode) "Manage Profiles" else "Who's Watching?", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
-                Text(if (editMode) "Done" else "Edit", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.CenterEnd).clip(RoundedCornerShape(8.dp)).clickable { editMode = !editMode }.padding(horizontal = 10.dp, vertical = 6.dp))
-            }
-            Spacer(Modifier.weight(0.45f))
-            LazyVerticalGrid(GridCells.Fixed(if (isTv) 4 else 2), Modifier.widthIn(max = if (isTv) 620.dp else 280.dp), horizontalArrangement = Arrangement.spacedBy(22.dp), verticalArrangement = Arrangement.spacedBy(24.dp), contentPadding = PaddingValues(10.dp)) {
-                items(list, key = { it.id }) { prof ->
-                    var foc by remember { mutableStateOf(false) }
-                    Column(Modifier.graphicsLayer { val s = if (foc) 1.07f else 1f; scaleX = s; scaleY = s }.onFocusChanged { foc = it.isFocused }.clickable(enabled = picked == null) { if (editMode) openDialog(prof) else { ProfileStore.select(act, prof); picked = prof } }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.onGloballyPositioned { posMap[prof.id] = it.positionInRoot() }, Alignment.Center) {
-                            ProfileAvatarBox(prof, avatarDp, bordered = foc)
-                            if (editMode) Box(Modifier.matchParentSize().clip(RoundedCornerShape(8.dp)).background(Color(0x99000000)), Alignment.Center) { Icon(Icons.Filled.Edit, "Edit", tint = Color.White, modifier = Modifier.size(28.dp)) }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Text(prof.name, color = Color(0xFFE6E6EE), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+        if (gridAlpha > 0.01f) {
+            Column(Modifier.fillMaxSize().graphicsLayer { alpha = gridAlpha; scaleX = gridScale; scaleY = gridScale }.statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 20.dp)) {
+                    Text(if (editMode) "Manage Profiles" else "Who's Watching?", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
+                    Text(if (editMode) "Done" else "Edit", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.CenterEnd).clip(RoundedCornerShape(8.dp)).clickable { editMode = !editMode }.padding(horizontal = 10.dp, vertical = 6.dp))
                 }
-                if (list.size < 5) {
-                    item(key = "add_prof") {
+                Spacer(Modifier.weight(0.45f))
+                LazyVerticalGrid(GridCells.Fixed(if (isTv) 4 else 2), Modifier.widthIn(max = if (isTv) 620.dp else 280.dp), horizontalArrangement = Arrangement.spacedBy(22.dp), verticalArrangement = Arrangement.spacedBy(24.dp), contentPadding = PaddingValues(10.dp)) {
+                    items(list, key = { it.id }) { prof ->
                         var foc by remember { mutableStateOf(false) }
-                        Column(Modifier.graphicsLayer { val s = if (foc) 1.07f else 1f; scaleX = s; scaleY = s }.onFocusChanged { foc = it.isFocused }.clickable(enabled = picked == null) { openDialog(null) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(Modifier.size(avatarDp).clip(RoundedCornerShape(8.dp)).border(if (foc) 2.dp else 1.5.dp, if (foc) Color.White else Color(0xFF424242), RoundedCornerShape(8.dp)), Alignment.Center) { Icon(Icons.Filled.Add, "Add Profile", tint = Color.White, modifier = Modifier.size(42.dp)) }
-                            Spacer(Modifier.height(8.dp)); Text("Add Profile", color = Color(0xFFE6E6EE), fontSize = 15.sp)
+                        val hideCard = picked?.id == prof.id
+                        Column(Modifier.graphicsLayer { val s = if (foc) 1.07f else 1f; scaleX = s; scaleY = s; alpha = if (hideCard) 0f else 1f }.onFocusChanged { foc = it.isFocused }.clickable(enabled = picked == null) { if (editMode) openDialog(prof) else { ProfileStore.select(act, prof); picked = prof } }, horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.onGloballyPositioned { posMap[prof.id] = it.positionInRoot() }, Alignment.Center) {
+                                ProfileAvatarBox(prof, avatarDp, bordered = foc)
+                                if (editMode) Box(Modifier.matchParentSize().clip(RoundedCornerShape(8.dp)).background(Color(0x99000000)), Alignment.Center) { Icon(Icons.Filled.Edit, "Edit", tint = Color.White, modifier = Modifier.size(28.dp)) }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(prof.name, color = Color(0xFFE6E6EE), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (list.size < 5) {
+                        item(key = "add_prof") {
+                            var foc by remember { mutableStateOf(false) }
+                            Column(Modifier.graphicsLayer { val s = if (foc) 1.07f else 1f; scaleX = s; scaleY = s }.onFocusChanged { foc = it.isFocused }.clickable(enabled = picked == null) { openDialog(null) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(Modifier.size(avatarDp).clip(RoundedCornerShape(8.dp)).border(if (foc) 2.dp else 1.5.dp, if (foc) Color.White else Color(0xFF424242), RoundedCornerShape(8.dp)), Alignment.Center) { Icon(Icons.Filled.Add, "Add Profile", tint = Color.White, modifier = Modifier.size(42.dp)) }
+                                Spacer(Modifier.height(8.dp)); Text("Add Profile", color = Color(0xFFE6E6EE), fontSize = 15.sp)
+                            }
                         }
                     }
                 }
+                Spacer(Modifier.weight(1f))
             }
-            Spacer(Modifier.weight(1f))
         }
 
         picked?.let { prof ->
-            Box(Modifier.offset { IntOffset(animX.value.toInt(), animY.value.toInt()) }) { ProfileAvatarBox(prof, with(density) { animSize.value.toDp() }, radiusDp = if (stage >= 3) 5.dp else 12.dp) }
-            if (spinAlpha > 0.01f) Canvas(Modifier.align(Alignment.Center).offset(y = 115.dp).size(56.dp).alpha(spinAlpha).graphicsLayer { rotationZ = spinDeg }) {
-                drawArc(Color(0xFFE50914), 0f, 250f, false, style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round))
+            Box(Modifier.graphicsLayer { translationX = tx.value; translationY = ty.value; scaleX = sc.value; scaleY = sc.value; alpha = avAlpha.value; transformOrigin = TransformOrigin.Center }) {
+                ProfileAvatarBox(prof, avatarDp, radiusDp = 8.dp)
+            }
+            if (spinAlpha > 0.01f) Canvas(Modifier.align(Alignment.Center).offset(y = 112.dp).size(48.dp).graphicsLayer { alpha = spinAlpha; rotationZ = spinDeg }) {
+                drawArc(Color(0xFFE50914), 0f, 250f, false, style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round))
             }
         }
     }
 }
-
