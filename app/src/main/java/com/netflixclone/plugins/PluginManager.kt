@@ -101,7 +101,11 @@ class PluginManager private constructor(context: Context) {
     fun getActiveApis(): List<MainAPI> {
         val result = mutableListOf<MainAPI>()
         for (p in getInstalledPlugins().filter { it.enabled }) {
-            loadedApiCache[p.id]?.let { result.add(it); continue }
+            val cached = loadedApiCache[p.id]
+            if (cached != null) {
+                result.add(cached)
+                continue
+            }
             val file = File(p.filePath); if (!file.exists()) continue
             val apis = fileApisCache.getOrPut(p.filePath) { loadAllApisFromFile(file, p.className).first }
             val m = apis.find { !p.apiClassName.isNullOrBlank() && it.javaClass.name == p.apiClassName }
