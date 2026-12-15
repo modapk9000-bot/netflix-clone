@@ -54,7 +54,7 @@ private val HOT_TABS = listOf(
     HotTab("trending", "Trending Now")
 )
 
-private val TV_HINTS = listOf("series", "show", "tv", "drama", "korean", "anime", "special", "season", "original")
+private val TV_HINTS = listOf("series", "show", "tv", "drama", "korean", "anime", "special", "season", "original", "sitcom", "bingeworthy")
 private val MOV_HINTS = listOf("movie", "film", "bollywood", "hollywood", "blockbuster", "cinema")
 
 @Composable
@@ -156,9 +156,10 @@ private fun NewHotCard(act: FragmentActivity, media: Media, rowLabel: String, ra
     val metaVer = PluginRepository.metaVersion
     val quick = remember(id, metaVer) { if (id != 0) PluginRepository.getQuickMeta(act, id) else null }
     val apiName = cached?.apiName?.takeIf { it.isNotBlank() }
-    val title = quick?.title?.takeIf { it.isNotBlank() } ?: rawTitle.takeIf { it.isNotBlank() && !it.equals(apiName, true) } ?: rowLabel
+    val realTitle = quick?.title?.takeIf { it.isNotBlank() } ?: rawTitle.takeIf { it.isNotBlank() && !it.equals(apiName, true) }
     val backdrop = quick?.backdropUrl ?: PluginRepository.toBackdropUrl(rawPoster) ?: rawPoster
-    val isSeries = quick?.isSeries ?: (media is Media.Tv)
+    val rowLow = rowLabel.lowercase()
+    val isSeries = quick?.isSeries ?: (media is Media.Tv || (TV_HINTS.any { rowLow.contains(it) } && !MOV_HINTS.any { rowLow.contains(it) }))
     val inList = remember(id, listVer) { WatchHistoryStore.isInMyList(act, id) }
     var cardF by remember { mutableStateOf(false) }
 
@@ -169,7 +170,7 @@ private fun NewHotCard(act: FragmentActivity, media: Media, rowLabel: String, ra
             .onFocusChanged { cardF = it.isFocused }.clickable(onClick = onOpen)
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF181822))) {
-            AsyncImage(backdrop, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            AsyncImage(backdrop, realTitle ?: rowLabel, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x22000000), Color.Transparent, Color(0xCC101016)))))
             if (rank != null) {
                 Box(Modifier.align(Alignment.TopStart).padding(10.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFFE50914)).padding(horizontal = 8.dp, vertical = 3.dp)) {
@@ -184,7 +185,9 @@ private fun NewHotCard(act: FragmentActivity, media: Media, rowLabel: String, ra
                 Text(if (isSeries) "SERIES" else "FILM", color = Color(0xFFB8B8C2), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                 Text("  •  $rowLabel", color = Color(0xFF9A9AA6), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+            if (!realTitle.isNullOrBlank()) {
+                Text(realTitle, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+            }
             quick?.tags?.take(3)?.takeIf { it.isNotEmpty() }?.let { Text(it.joinToString("  •  "), color = Color(0xFFB8B8C2), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp)) }
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -200,7 +203,7 @@ private fun NewHotCard(act: FragmentActivity, media: Media, rowLabel: String, ra
                         .background(if (inList) Color(0xFF1F2B22) else Color(0x2EFFFFFF))
                         .border(if (listF) 2.dp else 0.dp, if (listF) Color.White else Color.Transparent, RoundedCornerShape(6.dp))
                         .onFocusChanged { listF = it.isFocused }.clickable {
-                            WatchHistoryStore.toggleMyList(act, SavedMediaEntry(id, title, cached?.url.orEmpty(), apiName.orEmpty(), quick?.posterUrl ?: rawPoster, isSeries)); onToggle()
+                            WatchHistoryStore.toggleMyList(act, SavedMediaEntry(id, realTitle ?: rowLabel, cached?.url.orEmpty(), apiName.orEmpty(), quick?.posterUrl ?: rawPoster, isSeries)); onToggle()
                         },
                     Arrangement.Center, Alignment.CenterVertically
                 ) { Icon(if (inList) Icons.Filled.Check else Icons.Filled.Add, null, tint = if (inList) Color(0xFF46D369) else Color.White, modifier = Modifier.size(18.dp)); Text(" My List", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold) }
