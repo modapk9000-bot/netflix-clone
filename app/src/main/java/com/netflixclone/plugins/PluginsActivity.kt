@@ -11,14 +11,17 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
@@ -26,10 +29,12 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
+import com.lagradost.cloudstream3.CommonActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -39,6 +44,7 @@ class PluginsActivity : AppCompatActivity() {
     private var openedRepo by mutableStateOf<SavedRepo?>(null)
     private var repoItems by mutableStateOf<List<RepoPluginItem>>(emptyList())
     private var showProviderTest by mutableStateOf(false)
+    private var showSourceSheet by mutableStateOf(false)
     private var showAddModal by mutableStateOf(false)
     private var showDeleteAllModal by mutableStateOf(false)
     private var showLangModal by mutableStateOf(false)
@@ -48,6 +54,7 @@ class PluginsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CommonActivity.init(this)
         pm = PluginManager.getInstance(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
@@ -66,6 +73,7 @@ class PluginsActivity : AppCompatActivity() {
         val ver = pm.stateVersion
         val installed = remember(ver) { pm.getInstalledPlugins() }
         val repos = remember(ver) { pm.getSavedRepos() }
+        val activeSource = remember(ver) { pm.getSelectedProviderName() }
         var query by remember(openedRepo, showProviderTest) { mutableStateOf("") }
         var selCat by remember(openedRepo) { mutableStateOf("All") }
         val repoListState = rememberLazyListState()
@@ -74,6 +82,7 @@ class PluginsActivity : AppCompatActivity() {
         fun navigateBack() {
             focus.clearFocus(); keyboard?.hide()
             when {
+                showSourceSheet -> showSourceSheet = false
                 showAddModal -> showAddModal = false
                 showDeleteAllModal -> showDeleteAllModal = false
                 showLangModal -> showLangModal = false
@@ -84,7 +93,7 @@ class PluginsActivity : AppCompatActivity() {
             }
         }
 
-        BackHandler(enabled = showAddModal || showDeleteAllModal || showLangModal || showProviderTest || openedRepo != null || query.isNotEmpty()) {
+        BackHandler(enabled = showSourceSheet || showAddModal || showDeleteAllModal || showLangModal || showProviderTest || openedRepo != null || query.isNotEmpty()) {
             navigateBack()
         }
 
@@ -134,8 +143,8 @@ class PluginsActivity : AppCompatActivity() {
                     }
                 }
                 statusBanner?.let { msg ->
-                    Box(Modifier.fillMaxWidth().padding(horizontal = padX, vertical = 4.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1A2820)).border(0.7.dp, Color(0x5546D369), RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                        Text(msg, color = Color(0xFF46D369), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Box(Modifier.fillMaxWidth().padding(horizontal = padX, vertical = 4.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF1C1C22)).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(msg, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                     }
                 }
 
@@ -152,10 +161,10 @@ class PluginsActivity : AppCompatActivity() {
                             }
                             if (shown.isEmpty() && loadingMsg == null) {
                                 Box(Modifier.fillMaxSize().padding(28.dp), Alignment.Center) {
-                                    Text("No matching plugins in this repository.", color = Color(0xFF9A9AA8), fontSize = 14.sp)
+                                    Text("No matching plugins in this repository.", color = Color(0xFF8E8E98), fontSize = 14.sp)
                                 }
                             } else {
-                                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = padX, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = padX, vertical = 4.dp)) {
                                     items(shown, key = { "ri_${it.name}_${it.url}" }) { item ->
                                         val done = pm.isRepoItemInstalled(item)
                                         val hasCfg = remember(ver, item.url, done) { done && pm.hasPluginSettings(item) }
@@ -171,12 +180,12 @@ class PluginsActivity : AppCompatActivity() {
                         }
                         repos.isEmpty() -> {
                             Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-                                Text("Add a repository to discover and install extensions.", color = Color(0xFFB4B4C2), fontSize = 14.5.sp, textAlign = TextAlign.Center)
+                                Text("Add a repository to discover and install extensions.", color = Color(0xFF9E9EA8), fontSize = 14.5.sp, textAlign = TextAlign.Center)
                             }
                         }
                         else -> {
                             val shown = remember(repos, q) { if (q.isEmpty()) repos else repos.filter { it.name.lowercase().contains(q) || it.description.lowercase().contains(q) } }
-                            LazyColumn(state = repoListState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = padX, end = padX, top = 8.dp, bottom = 84.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            LazyColumn(state = repoListState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = padX, end = padX, top = 4.dp, bottom = 136.dp)) {
                                 items(shown, key = { "sr_${it.url}" }) { repo ->
                                     val (dl, tot) = remember(ver, repo.url) { pm.countDownloadedInRepo(repo.url) }
                                     RepoListCard(repo, dl, tot, { openRepo(repo) }) { pm.removeRepo(repo.url); toast("Removed ${repo.name}") }
@@ -185,18 +194,36 @@ class PluginsActivity : AppCompatActivity() {
                         }
                     }
 
+                    // Bottom-Right Floating Stack: Switch Source directly above + Add repository
                     if (openedRepo == null) {
-                        Row(
-                            Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 14.dp).height(50.dp)
-                                .shadow(12.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
-                                .background(Color(0xFFE50914))
-                                .clickable { showAddModal = true }
-                                .padding(horizontal = if (fabExpanded) 18.dp else 14.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Column(
+                            Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 14.dp),
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Filled.Add, "Add repository", tint = Color.White, modifier = Modifier.size(22.dp))
-                            AnimatedVisibility(visible = fabExpanded) {
-                                Text("Add repository", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Row(
+                                Modifier.height(42.dp).shadow(12.dp, RoundedCornerShape(21.dp)).clip(RoundedCornerShape(21.dp))
+                                    .background(Brush.verticalGradient(listOf(Color(0xEB26262F), Color(0xF516161C))))
+                                    .border(0.8.dp, Color(0x36FFFFFF), RoundedCornerShape(21.dp))
+                                    .clickable { showSourceSheet = true }.padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFFE50914)))
+                                Text(activeSource ?: "Switch Source", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Icon(Icons.Filled.KeyboardArrowDown, "Switch Source", tint = Color(0xFFD0D0DA), modifier = Modifier.size(17.dp))
+                            }
+
+                            Row(
+                                Modifier.height(48.dp).shadow(14.dp, RoundedCornerShape(24.dp)).clip(RoundedCornerShape(24.dp))
+                                    .background(Color.White)
+                                    .clickable { showAddModal = true }
+                                    .padding(horizontal = if (fabExpanded) 18.dp else 13.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Filled.Add, "Add repository", tint = Color.Black, modifier = Modifier.size(21.dp))
+                                AnimatedVisibility(visible = fabExpanded) {
+                                    Text("Add repository", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -204,6 +231,21 @@ class PluginsActivity : AppCompatActivity() {
                 ExtensionsStatsBar(padX, dlCount, disCount, notDlCount)
             }
 
+            if (showSourceSheet) {
+                SourceSwitcherSheet(
+                    plugins = installed,
+                    activeName = activeSource,
+                    onDismiss = { showSourceSheet = false },
+                    onSelect = { p ->
+                        if (!p.enabled) pm.setPluginEnabled(p.id, true)
+                        pm.setSelectedProviderName(p.name)
+                        showSourceSheet = false
+                        statusBanner = "Home source switched to ${p.name}"
+                    },
+                    onToggle = { p, en -> pm.setPluginEnabled(p.id, en) },
+                    onDelete = { p -> pm.removePlugin(p.id); toast("Removed ${p.name}") }
+                )
+            }
             if (showAddModal) AddRepoDialog({ showAddModal = false }) { raw -> showAddModal = false; addRepoInput(raw) }
             if (showDeleteAllModal && openedRepo != null) {
                 DeleteConfirmDialog(
@@ -252,7 +294,7 @@ class PluginsActivity : AppCompatActivity() {
     private fun openRepo(repo: SavedRepo) {
         openedRepo = repo; selectedLang = null
         val cached = pm.getCachedRepoItems(repo.url)
-        if (cached.isNotEmpty()) repoItems = cached else repoItems = emptyList()
+        repoItems = cached
         loadingMsg = if (cached.isEmpty()) "Loading ${repo.name}..." else null
         lifecycleScope.launch {
             val res = pm.fetchRepoPlugins(repo.url); loadingMsg = null
@@ -276,13 +318,17 @@ class PluginsActivity : AppCompatActivity() {
         loadingMsg = "Installing ${item.name}..."
         lifecycleScope.launch {
             val before = pm.getSavedRepos().size
-            val res = pm.installSinglePluginFromUrl(item.url); loadingMsg = null
+            val res = pm.installSinglePluginFromUrl(item.url)
+            if (res.isSuccess && res.getOrNull()?.all { it.isUtility } == true) {
+                delay(1800L)
+            }
+            loadingMsg = null
             res.onSuccess { l ->
                 val added = pm.getSavedRepos().size - before
                 val err = PluginRepository.lastPluginError
                 when {
                     added > 0 -> statusBanner = "Installed ${item.name} • Added $added repositories"
-                    !err.isNullOrBlank() && l.all { it.isUtility } -> Toast.makeText(this@PluginsActivity, "${item.name}: ${err.take(160)}", Toast.LENGTH_LONG).show()
+                    !err.isNullOrBlank() && l.all { it.isUtility } -> Toast.makeText(this@PluginsActivity, "${item.name}: ${err.take(180)}", Toast.LENGTH_LONG).show()
                     else -> statusBanner = "Installed ${l.joinToString { it.name }}"
                 }
             }.onFailure { Toast.makeText(this@PluginsActivity, "${item.name}: ${it.message}", Toast.LENGTH_LONG).show() }
@@ -298,3 +344,4 @@ class PluginsActivity : AppCompatActivity() {
         }
     }
 }
+
