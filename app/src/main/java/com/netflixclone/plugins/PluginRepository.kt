@@ -11,13 +11,15 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.netflixclone.data.FeedItem
 import com.netflixclone.data_models.Media
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class PluginMediaItem(val id: Int, val title: String, val url: String, val apiName: String, val posterUrl: String?, val type: TvType, val year: Int? = null)
-data class QuickMediaMeta(val title: String, val year: Int?, val isSeries: Boolean, val ratingText: String?, val tags: List<String>, val posterUrl: String?, val backdropUrl: String?)
+data class QuickMediaMeta(val title: String, val year: Int?, val isSeries: Boolean, val ratingText: String?, val tags: List<String>, val posterUrl: String?, val backdropUrl: String?, val plot: String? = null)
 data class ResolvedPluginContent(
     val title: String, val plot: String?, val year: Int?, val isSeries: Boolean, val movieDataUrl: String?, val episodes: List<Episode>,
     val posterUrl: String? = null, val durationMins: Int? = null, val ratingText: String? = null, val tags: List<String> = emptyList(),
@@ -38,6 +40,8 @@ object PluginRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val crashDone = AtomicBoolean(false)
+    private val preWarmed = AtomicBoolean(false)
+    private val homeMutex = Mutex()
     private val mediaCache = ConcurrentHashMap<Int, PluginMediaItem>()
     private val detailsCache = ConcurrentHashMap<Int, ResolvedPluginContent>()
     private val homeCache = ConcurrentHashMap<String, Pair<Long, List<FeedItem>>>()
@@ -58,6 +62,12 @@ object PluginRepository {
         }
     }
 
+    fun preWarmCatalog(context: Context) {
+        val ctx = context.applicationContext; init(ctx)
+        if (!preWarmed.compareAndSet(false, true)) return
+        scope.launch { runCatching { NetflixBootstrapper.ensureNetflixReady(ctx); fetchHomeRows(ctx) } }
+    }
+
     fun clearCrashState(context: Context) { context.applicationContext.getSharedPreferences(CRASH_PREFS, 0).edit().clear().apply(); lastPluginError = null }
     fun isPluginMedia(mediaId: Int) = mediaCache.containsKey(mediaId)
     fun getCachedItem(mediaId: Int) = mediaCache[mediaId]
@@ -72,17 +82,17 @@ object PluginRepository {
     }
 
     fun getQuickMeta(ctx: Context, id: Int): QuickMediaMeta? {
-        detailsCache[id]?.let { return QuickMediaMeta(it.title, it.year, it.isSeries, it.ratingText, it.tags, it.posterUrl, it.backdropUrl) }
+        detailsCache[id]?.let { return QuickMediaMeta(it.title, it.year, it.isSeries, it.ratingText, it.tags, it.posterUrl, it.backdropUrl, it.plot) }
         val raw = ctx.applicationContext.getSharedPreferences(META_PREFS, 0).getString("m_$id", null) ?: return null
         return runCatching {
             val o = JSONObject(raw); val a = o.optJSONArray("g") ?: JSONArray()
-            QuickMediaMeta(o.optString("t"), o.optInt("y").takeIf { it > 0 }, o.optBoolean("s"), o.optString("r").ifBlank { null }, List(a.length()) { a.optString(it) }.filter { it.isNotBlank() }, o.optString("p").ifBlank { null }, toBackdropUrl(o.optString("b").ifBlank { null }))
+            QuickMediaMeta(o.optString("t"), o.optInt("y").takeIf { it > 0 }, o.optBoolean("s"), o.optString("r").ifBlank { null }, List(a.length()) { a.optString(it) }.filter { it.isNotBlank() }, o.optString("p").ifBlank { null }, toBackdropUrl(o.optString("b").ifBlank { null }), o.optString("d").ifBlank { null })
         }.getOrNull()
     }
 
     private fun saveMeta(ctx: Context, id: Int, c: ResolvedPluginContent) {
         runCatching {
-            val o = JSONObject().put("t", c.title).put("y", c.year ?: 0).put("s", c.isSeries).put("r", c.ratingText.orEmpty()).put("p", c.posterUrl.orEmpty()).put("b", c.backdropUrl.orEmpty()).put("g", JSONArray(c.tags.take(5)))
+            val o = JSONObject().put("t", c.title).put("y", c.year ?: 0).put("s", c.isSeries).put("r", c.ratingText.orEmpty()).put("p", c.posterUrl.orEmpty()).put("b", c.backdropUrl.orEmpty()).put("d", c.plot.orEmpty().take(240)).put("g", JSONArray(c.tags.take(5)))
             ctx.applicationContext.getSharedPreferences(META_PREFS, 0).edit().putString("m_$id", o.toString()).apply()
         }
     }
@@ -106,36 +116,38 @@ object PluginRepository {
 
     suspend fun fetchHomeRows(context: Context? = null, selectedProviderName: String? = null, forceRefresh: Boolean = false): List<FeedItem> = withContext(Dispatchers.IO) {
         val ctx = ctxOrNull(context) ?: return@withContext emptyList()
-        val mgr = PluginManager.getInstance(ctx); val target = selectedProviderName ?: mgr.getSelectedProviderName()
-        val key = (target ?: "__default__").lowercase()
-        if (!forceRefresh) homeCache[key]?.let { (ts, list) -> if (System.currentTimeMillis() - ts < HOME_TTL_MS && list.isNotEmpty()) { lastPluginError = null; return@withContext list } }
+        homeMutex.withLock {
+            val mgr = PluginManager.getInstance(ctx); val target = selectedProviderName ?: mgr.getSelectedProviderName()
+            val key = (target ?: "__default__").lowercase()
+            if (!forceRefresh) homeCache[key]?.let { (ts, list) -> if (System.currentTimeMillis() - ts < HOME_TTL_MS && list.isNotEmpty()) { lastPluginError = null; return@withLock list } }
 
-        val prefs = ctx.getSharedPreferences(CRASH_PREFS, 0)
-        val crash = prefs.getString("last_crash", null); val blk = prefs.getString("blocked_provider", null)
-        if (!crash.isNullOrBlank() && (blk == "__ANY__" || (!blk.isNullOrBlank() && blk.equals(target, true)))) { lastPluginError = "Crash:\n$crash"; return@withContext emptyList() }
+            val prefs = ctx.getSharedPreferences(CRASH_PREFS, 0)
+            val crash = prefs.getString("last_crash", null); val blk = prefs.getString("blocked_provider", null)
+            if (!crash.isNullOrBlank() && (blk == "__ANY__" || (!blk.isNullOrBlank() && blk.equals(target, true)))) { lastPluginError = "Crash:\n$crash"; return@withLock emptyList() }
 
-        lastProv = target
-        val all = try { mgr.getActiveApis() } catch (t: Throwable) { lastPluginError = "Init: ${t.message}"; return@withContext emptyList() }
-        if (all.isEmpty()) { lastPluginError = null; return@withContext emptyList() }
-        val apis = if (!target.isNullOrBlank()) all.filter { it.name.equals(target, true) }.ifEmpty { listOf(all.first()) } else all.take(1)
+            lastProv = target
+            val all = try { mgr.getActiveApis() } catch (t: Throwable) { lastPluginError = "Init: ${t.message}"; return@withLock emptyList() }
+            if (all.isEmpty()) { lastPluginError = null; return@withLock emptyList() }
+            val apis = if (!target.isNullOrBlank()) all.filter { it.name.equals(target, true) }.ifEmpty { listOf(all.first()) } else all.take(1)
 
-        val errs = mutableListOf<String>()
-        val rows = supervisorScope {
-            apis.map { api -> async {
-                try {
-                    val pages = if (api.mainPage.isNotEmpty()) api.mainPage.take(4) else if (api.hasMainPage) listOf(MainPageData(api.name, api.mainUrl)) else emptyList()
-                    if (pages.isEmpty()) emptyList() else loadPage(api, pages.first()) + pages.drop(1).map { p -> async { loadPage(api, p) } }.awaitAll().flatten()
-                } catch (t: Throwable) { synchronized(errs) { errs.add("${api.name}: ${(t.cause ?: t).message}") }; emptyList() }
-            } }.awaitAll().flatten()
+            val errs = mutableListOf<String>()
+            val rows = supervisorScope {
+                apis.map { api -> async {
+                    try {
+                        val pages = if (api.mainPage.isNotEmpty()) api.mainPage.take(4) else if (api.hasMainPage) listOf(MainPageData(api.name, api.mainUrl)) else emptyList()
+                        if (pages.isEmpty()) emptyList() else loadPage(api, pages.first()) + pages.drop(1).map { p -> async { loadPage(api, p) } }.awaitAll().flatten()
+                    } catch (t: Throwable) { synchronized(errs) { errs.add("${api.name}: ${(t.cause ?: t).message}") }; emptyList() }
+                } }.awaitAll().flatten()
+            }
+
+            if (rows.isEmpty()) { lastPluginError = errs.firstOrNull() ?: "0 items"; return@withLock emptyList() }
+            lastPluginError = null; prefs.edit().clear().apply()
+            val hero = rows.flatMap { it.data }.firstOrNull { when (it) { is Media.Movie -> !it.posterPath.isNullOrBlank(); is Media.Tv -> !it.posterPath.isNullOrBlank(); else -> false } } ?: rows.first().data.firstOrNull()
+            val res = buildList { if (hero != null) add(FeedItem.Header(hero)); addAll(rows) }
+            homeCache[key] = System.currentTimeMillis() to res
+            hero?.let { h -> val hid = idOf(h); if (hid != 0 && !detailsCache.containsKey(hid)) scope.launch { loadMediaDetails(ctx, hid, false) } }
+            res
         }
-
-        if (rows.isEmpty()) { lastPluginError = errs.firstOrNull() ?: "0 items"; return@withContext emptyList() }
-        lastPluginError = null; prefs.edit().clear().apply()
-        val hero = rows.flatMap { it.data }.firstOrNull { when (it) { is Media.Movie -> !it.posterPath.isNullOrBlank(); is Media.Tv -> !it.posterPath.isNullOrBlank(); else -> false } } ?: rows.first().data.firstOrNull()
-        val res = buildList { if (hero != null) add(FeedItem.Header(hero)); addAll(rows) }
-        homeCache[key] = System.currentTimeMillis() to res
-        hero?.let { h -> val hid = idOf(h); if (hid != 0 && !detailsCache.containsKey(hid)) scope.launch { loadMediaDetails(ctx, hid, false) } }
-        res
     }
 
     suspend fun searchAllPlugins(context: Context, query: String, providerName: String? = null): List<Media> = withContext(Dispatchers.IO) {
@@ -160,7 +172,7 @@ object PluginRepository {
     private suspend fun doLoad(ctx: Context, id: Int, prio: Boolean): Result<ResolvedPluginContent> {
         val item = mediaCache[id] ?: return Result.failure(IllegalStateException("Not found"))
         val api = findApi(ctx, item.apiName) ?: return Result.failure(IllegalStateException("${item.apiName} disabled"))
-        val timeouts = if (prio) longArrayOf(24_000L, 18_000L) else longArrayOf(22_000L)
+        val timeouts = if (prio) longArrayOf(32_000L, 22_000L) else longArrayOf(28_000L)
         var err = "Timed out"
         for (i in timeouts.indices) {
             try {
@@ -179,8 +191,7 @@ object PluginRepository {
 
     private fun buildRes(api: MainAPI, item: PluginMediaItem, l: LoadResponse): ResolvedPluginContent {
         val rate = l.score?.toFloat(10)?.takeIf { it > 0f }?.let { String.format("%.1f", it) } ?: l.rating?.takeIf { it > 0 }?.let { String.format("%.1f", if (it > 100) it / 1000.0 else it.toDouble()) }
-        val p = api.fixUrlNull(l.posterUrl) ?: item.posterUrl
-        val bg = toBackdropUrl(api.fixUrlNull(l.backgroundPosterUrl) ?: p)
+        val p = api.fixUrlNull(l.posterUrl) ?: item.posterUrl; val bg = toBackdropUrl(api.fixUrlNull(l.backgroundPosterUrl) ?: p)
         val cast = l.actors.orEmpty().map { it.actor.name }.filter { it.isNotBlank() }.distinct()
         val recs = l.recommendations.orEmpty().mapNotNull { mapItem(api, it) }.distinctBy(::idOf)
         val isTv = l is TvSeriesLoadResponse || l is AnimeLoadResponse
@@ -216,3 +227,4 @@ object PluginRepository {
         return toMedia(PluginMediaItem(id, t, item.url, api.name, p, type, yr).also { mediaCache[id] = it })
     }
 }
+
