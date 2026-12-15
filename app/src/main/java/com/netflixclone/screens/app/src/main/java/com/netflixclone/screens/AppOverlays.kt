@@ -1,5 +1,6 @@
 package com.netflixclone.screens
 
+import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -10,6 +11,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
+import androidx.compose.material.Switch
+import androidx.compose.material.SwitchDefaults
 import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -81,21 +84,15 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
         OverlayTopBar("Downloads", onClose)
         if (list.isEmpty()) {
             Column(Modifier.fillMaxSize().padding(horizontal = 32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-                Box(Modifier.size(116.dp).clip(CircleShape).background(Color(0xFF1A1A1A)), Alignment.Center) {
-                    NetflixDownloadIcon(Modifier.size(48.dp))
-                }
+                Box(Modifier.size(116.dp).clip(CircleShape).background(Color(0xFF1A1A1A)), Alignment.Center) { NetflixDownloadIcon(Modifier.size(48.dp)) }
                 Spacer(Modifier.height(24.dp))
                 Text("Never be without Netflix", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(14.dp))
-                Text(
-                    "Download shows and movies so you'll never be without something to watch — even when you're offline.",
-                    color = Color(0xFF999999), fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center
-                )
+                Text("Download shows and movies so you'll never be without something to watch — even when you're offline.", color = Color(0xFF999999), fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(26.dp))
-                Box(
-                    Modifier.clip(RoundedCornerShape(4.dp)).background(Color.White)
-                        .clickable { onClose(); TabSignals.openTab(0) }.padding(horizontal = 28.dp, vertical = 14.dp)
-                ) { Text("See What You Can Download", color = Color.Black, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+                Box(Modifier.clip(RoundedCornerShape(4.dp)).background(Color.White).clickable { onClose(); TabSignals.openTab(0) }.padding(horizontal = 28.dp, vertical = 14.dp)) {
+                    Text("See What You Can Download", color = Color.Black, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         } else {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -118,9 +115,7 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.width(120.dp).height(68.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1E1E28))) {
                                 AsyncImage(item.backdropUrl ?: item.posterUrl, item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                                Box(Modifier.align(Alignment.Center).size(30.dp).clip(CircleShape).background(Color(0xAA000000)).border(1.dp, Color.White, CircleShape), Alignment.Center) {
-                                    Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                }
+                                Box(Modifier.align(Alignment.Center).size(30.dp).clip(CircleShape).background(Color(0xAA000000)).border(1.dp, Color.White, CircleShape), Alignment.Center) { Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
@@ -133,9 +128,7 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
                                 }
                                 Text(sub, color = if (prog?.percent == -1) Color(0xFFFF6B6B) else if (localFile != null && prog == null) Color(0xFF46D369) else Color(0xFF9A9AA8), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
                             }
-                            Box(Modifier.size(34.dp).clip(CircleShape).clickable { DownloadStore.remove(act, item.key) }, Alignment.Center) {
-                                Icon(if (isBusy) Icons.Filled.Close else Icons.Filled.Delete, "Delete", tint = Color(0xFF9A9AA8), modifier = Modifier.size(19.dp))
-                            }
+                            Box(Modifier.size(34.dp).clip(CircleShape).clickable { DownloadStore.remove(act, item.key) }, Alignment.Center) { Icon(if (isBusy) Icons.Filled.Close else Icons.Filled.Delete, "Delete", tint = Color(0xFF9A9AA8), modifier = Modifier.size(19.dp)) }
                         }
                         if (isBusy) {
                             Spacer(Modifier.height(8.dp))
@@ -152,20 +145,41 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
 
 @Composable
 internal fun ProfileSettingsSheet(act: FragmentActivity, onClose: () -> Unit) {
+    val curDns = CloudStreamNetwork.dnsIndex
+    val curJsDelivr = CloudStreamNetwork.jsDelivrEnabled
+
     Box(Modifier.fillMaxSize().background(Color(0xB8000000)).clickable(onClick = onClose)) {
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
                 .background(Color(0xFF15151E)).border(0.8.dp, Color(0x28FFFFFF), RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
                 .navigationBarsPadding().clickable(enabled = false) {}.padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Box(Modifier.align(Alignment.CenterHorizontally).width(40.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x44FFFFFF)))
             Spacer(Modifier.height(6.dp))
-            SettingsRow(Icons.Outlined.Settings, "App Settings & Plugins", "Manage extensions and streaming plugins") { onClose(); act.startActivity(Intent(act, PluginsActivity::class.java)) }
+            SettingsRow(Icons.Outlined.Settings, "Extensions & Repositories", "Add repos, shortcodes (megarepo) & .cs3 plugins") { onClose(); act.startActivity(Intent(act, PluginsActivity::class.java)) }
+            SettingsRow(Icons.Filled.Lock, "DNS over HTTPS (ISP Bypass)", "Active: ${CloudStreamNetwork.DNS_NAMES[curDns]}") {
+                AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle("DNS over HTTPS (Speed & ISP Bypass)")
+                    .setSingleChoiceItems(CloudStreamNetwork.DNS_NAMES.toTypedArray(), curDns) { d, idx ->
+                        CloudStreamNetwork.setDnsProvider(act, idx)
+                        Toast.makeText(act, "DNS set to ${CloudStreamNetwork.DNS_NAMES[idx]}", Toast.LENGTH_SHORT).show()
+                        d.dismiss()
+                    }.show()
+            }
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                    Text("GitHub jsDelivr Proxy", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Faster repo downloads when GitHub is slow", color = Color(0xFF9A9AA8), fontSize = 12.sp)
+                }
+                Switch(curJsDelivr, { CloudStreamNetwork.setJsDelivrProxy(act, it) }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Color(0xFFE50914)))
+            }
             SettingsRow(Icons.Filled.Person, "Switch Profile", "Current: ${ProfileStore.activeProfile.name}") { TabSignals.activeOverlay = "profile" }
-            SettingsRow(Icons.Filled.Delete, "Clear Continue Watching", "Remove saved playback history") {
+            SettingsRow(Icons.Filled.Delete, "Clear Cache & History", "Clear network cache & Continue Watching") {
+                CloudStreamNetwork.clearHttpCache(act)
                 WatchHistoryStore.getContinueWatching(act).forEach { WatchHistoryStore.removeContinueWatching(act, it.mediaId) }
-                TabSignals.myNetflixTick++; Toast.makeText(act, "Watch history cleared", Toast.LENGTH_SHORT).show(); onClose()
+                TabSignals.myNetflixTick++; Toast.makeText(act, "Cache & history cleared", Toast.LENGTH_SHORT).show(); onClose()
             }
         }
     }
@@ -177,7 +191,7 @@ private fun SettingsRow(icon: ImageVector, title: String, sub: String, onClick: 
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (f) Color(0x22FFFFFF) else Color.Transparent)
             .border(if (f) 1.5.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(12.dp))
-            .onFocusChanged { f = it.isFocused }.clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 12.dp),
+            .onFocusChanged { f = it.isFocused }.clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
