@@ -1,6 +1,5 @@
 package com.netflixclone.screens.feed
 
-import android.content.Intent
 import android.content.res.Configuration
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Icon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -60,6 +60,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
 
     var providers by remember { mutableStateOf(pm.getInstalledPlugins().filter { it.enabled }.map { it.name }) }
     var selProv by remember { mutableStateOf(pm.getSelectedProviderName()) }
+    var bootstrapping by remember { mutableStateOf(providers.isEmpty()) }
     var filter by remember { mutableStateOf<String?>(null) }
     var showCats by remember { mutableStateOf(false) }
     var cwList by remember { mutableStateOf(WatchHistoryStore.getContinueWatching(act)) }
@@ -77,9 +78,16 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     val openSaved = remember(act) { { e: SavedMediaEntry -> PluginRepository.ensureCachedItem(e.mediaId, e.title, e.url, e.apiName, e.posterUrl, e.isSeries); PluginDetailsActivity.start(act, e.mediaId, e.title, e.posterUrl) } }
     val playHero = remember(act) { { m: Media -> handleFeedPlayClick(act, m) } }
 
-    fun switchProv(chosen: String) {
-        filter = null; PluginRepository.clearCrashState(act); pm.setSelectedProviderName(chosen)
-        selProv = chosen; loadedSig = "$chosen|${providers.joinToString(",")}"; feedViewModel.fetchData(chosen)
+    LaunchedEffect(Unit) {
+        PluginRepository.init(act)
+        if (providers.isEmpty()) {
+            bootstrapping = true
+            NetflixBootstrapper.ensureNetflixReady(act)
+            val np = pm.getInstalledPlugins().filter { it.enabled }.map { it.name }; val cur = pm.getSelectedProviderName()
+            providers = np; selProv = cur
+            if (np.isNotEmpty()) { loadedSig = "${cur.orEmpty()}|${np.joinToString(",")}"; feedViewModel.fetchData(cur) }
+            bootstrapping = false
+        }
     }
 
     DisposableEffect(lifecycle) {
@@ -89,13 +97,13 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                 val np = pm.getInstalledPlugins().filter { it.enabled }.map { it.name }; val cur = pm.getSelectedProviderName()
                 providers = np; selProv = cur
                 val sig = "${cur.orEmpty()}|${np.joinToString(",")}"
-                if (loadedSig != sig || (np.isNotEmpty() && !latestHas && !latestLoad)) { loadedSig = sig; feedViewModel.fetchData(cur) }
+                if (np.isNotEmpty() && (loadedSig != sig || (!latestHas && !latestLoad))) { loadedSig = sig; feedViewModel.fetchData(cur) }
             }
         }
         lifecycle.lifecycle.addObserver(obs); onDispose { lifecycle.lifecycle.removeObserver(obs) }
     }
 
-    val waiting = providers.isNotEmpty() && isLoading && !hasPlugin
+    val waiting = bootstrapping || !hasPlugin
     val items = remember(raw, filter, waiting) {
         if (waiting) emptyList() else if (filter == null) raw else {
             val wantTv = filter == Tab.TV_SHOWS; val all = raw.filterIsInstance<FeedItem.HorizontalList>()
@@ -109,8 +117,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     val rows = remember(items) { items.filterIsInstance<FeedItem.HorizontalList>() }
     val showCw = !waiting && filter == null && cwList.isNotEmpty()
     val showMl = !waiting && filter == null && myList.isNotEmpty()
-    val needSp = !waiting && hero == null && (showCw || showMl || rows.isNotEmpty())
-    val offset = (if (hero != null || needSp) 1 else 0) + (if (showCw) 1 else 0) + (if (showMl) 1 else 0)
+    val offset = (if (hero != null) 1 else 0) + (if (showCw) 1 else 0) + (if (showMl) 1 else 0)
     val cats = remember(rows, offset) { rows.mapIndexedNotNull { i, it -> if (it.title.isNotBlank()) (i + offset) to it.title else null } }
 
     val listState = rememberLazyListState()
@@ -119,21 +126,28 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     val padX = if (isTv) 24.dp else 0.dp
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        LazyColumn(state = listState, contentPadding = PaddingValues(start = padX, end = padX, bottom = 112.dp)) {
-            if (hero != null) item(key = "${selProv ?: "d"}_${filter ?: "a"}_h", contentType = 1) { FeedHeader(hero.data, playFocus, playHero, openMedia, refreshLib) { ambient = it } }
-            else if (needSp) item(key = "top_sp", contentType = 0) { Spacer(Modifier.height(statusTop + 102.dp)) }
-            if (showCw) item(key = "cw_row", contentType = 2) { ContinueWatchingRow(cwList, openSaved) { WatchHistoryStore.removeContinueWatching(act, it.mediaId); refreshLib() } }
-            if (showMl) item(key = "ml_row", contentType = 3) { MyListRow(myList, openSaved) }
-            itemsIndexed(rows, key = { i, _ -> "${selProv ?: "d"}_${filter ?: "a"}_r_$i" }, contentType = { _, _ -> 4 }) { _, row -> FeedHorizontalList(row.title, row.data, row.isLarge, openMedia) }
+        if (waiting) {
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF1D1014), Color.Black))), Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.8.dp, modifier = Modifier.size(34.dp))
+                    Text(if (bootstrapping) "Setting up Netflix catalog..." else "Loading Netflix...", color = Color(0xFFD0D0DA), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        } else {
+            LazyColumn(state = listState, contentPadding = PaddingValues(start = padX, end = padX, bottom = 112.dp)) {
+                if (hero != null) item(key = "${selProv ?: "d"}_${filter ?: "a"}_h", contentType = 1) { FeedHeader(hero.data, playFocus, playHero, openMedia, refreshLib) { ambient = it } }
+                if (showCw) item(key = "cw_row", contentType = 2) { ContinueWatchingRow(cwList, openSaved) { WatchHistoryStore.removeContinueWatching(act, it.mediaId); refreshLib() } }
+                if (showMl) item(key = "ml_row", contentType = 3) { MyListRow(myList, openSaved) }
+                itemsIndexed(rows, key = { i, _ -> "${selProv ?: "d"}_${filter ?: "a"}_r_$i" }, contentType = { _, _ -> 4 }) { _, row -> FeedHorizontalList(row.title, row.data, row.isLarge, openMedia) }
+            }
         }
 
-        FeedTopBar(listState, statusTop, isTv, selProv, providers.size > 1, filter, showCats, ambient, playFocus,
-            { if (providers.isNotEmpty()) showProviderPickerDialog(act, providers, selProv, ::switchProv) else act.startActivity(Intent(act, PluginsActivity::class.java)) },
-            { act.startActivity(Intent(act, PluginsActivity::class.java)) }, { TabSignals.openTab(3) }, { TabSignals.openTab(1) },
-            { f -> filter = f; scope.launch { listState.scrollToItem(0) } }, { showCats = true }
+        FeedTopBar(listState, statusTop, isTv, filter, showCats, ambient, playFocus,
+            { TabSignals.openCast(act) }, { TabSignals.openOverlay("downloads") }, { TabSignals.openOverlay("notifications") },
+            { TabSignals.openTab(1) }, { f -> filter = f; scope.launch { listState.scrollToItem(0) } }, { showCats = true }
         )
 
-        Box(Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = 78.dp)) { PluginFeedOverlay(act, isTv, isLoading, errorMsg, providers, selProv, ::switchProv) }
+        if (!waiting) Box(Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = 78.dp)) { PluginFeedOverlay(act, isTv, isLoading, errorMsg, providers, selProv) {} }
 
         if (showCats) {
             Box(Modifier.fillMaxSize().background(Color(0xF506060A)).clickable { showCats = false }) {
@@ -149,37 +163,32 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
 
 @Composable
 private fun FeedTopBar(
-    listState: LazyListState, statusTop: Dp, isTv: Boolean, selProv: String?, multiProv: Boolean, filter: String?,
-    showCats: Boolean, ambient: Color, playFocus: FocusRequester,
-    onSwitch: () -> Unit, onPlugins: () -> Unit, onMyList: () -> Unit, onNewHot: () -> Unit, onFilter: (String?) -> Unit, onCats: () -> Unit
+    listState: LazyListState, statusTop: Dp, isTv: Boolean, filter: String?, showCats: Boolean, ambient: Color, playFocus: FocusRequester,
+    onCast: () -> Unit, onDownloads: () -> Unit, onBell: () -> Unit, onNewHot: () -> Unit, onFilter: (String?) -> Unit, onCats: () -> Unit
 ) {
     val scrolled by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 36 } }
     val barBg by animateColorAsState(if (scrolled) Color(ambient.red * 0.32f, ambient.green * 0.32f, ambient.blue * 0.32f, 0.95f) else Color.Transparent, tween(300))
     fun toPlay(e: KeyEvent) = e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown && runCatching { playFocus.requestFocus() }.isSuccess
-    val hdr = if (selProv.isNullOrBlank() || selProv.equals("Netflix", true)) "Home" else selProv
 
     Column(Modifier.fillMaxWidth().background(if (scrolled) barBg else Color.Transparent).padding(top = statusTop)) {
         Row(Modifier.fillMaxWidth().height(50.dp).padding(horizontal = if (isTv) 24.dp else 18.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            var titleF by remember { mutableStateOf(false) }
-            Row(Modifier.clip(RoundedCornerShape(8.dp)).border(if (titleF) 1.5.dp else 0.dp, if (titleF) Color.White else Color.Transparent, RoundedCornerShape(8.dp)).onPreviewKeyEvent(::toPlay).onFocusChanged { titleF = it.isFocused }.clickable(onClick = onSwitch).padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Image(painterResource(R.drawable.ic_netflix_short_logo), "Home", Modifier.size(26.dp))
-                Text(hdr, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (multiProv) Icon(Icons.Filled.KeyboardArrowDown, "Switch", tint = Color(0xCCFFFFFF), modifier = Modifier.size(19.dp))
+                Text("Home", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TopIcon(::toPlay, onPlugins) { NetflixCastIcon() }
-                TopIcon(::toPlay, onMyList) { NetflixDownloadIcon() }
-                TopIcon(::toPlay, onNewHot) { NetflixBellIcon() }
+                TopIcon(::toPlay, onCast) { NetflixCastIcon() }
+                TopIcon(::toPlay, onDownloads) { NetflixDownloadIcon() }
+                TopIcon(::toPlay, onBell) { NetflixBellIcon() }
             }
         }
         AnimatedVisibility(visible = !scrolled || isTv, enter = fadeIn(tween(180)), exit = fadeOut(tween(140))) {
-            LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = if (isTv) 24.dp else 18.dp, end = 18.dp, top = 2.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (filter != null) item("clr") { Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x28FFFFFF)).clickable { onFilter(null) }, Alignment.Center) { Icon(Icons.Filled.Close, "Clear", tint = Color.White, modifier = Modifier.size(17.dp)) } }
-                if (filter == null || filter == Tab.TV_SHOWS) item("tv") { GlassChip(Tab.TV_SHOWS, filter == Tab.TV_SHOWS, false, ::toPlay) { onFilter(if (filter == Tab.TV_SHOWS) null else Tab.TV_SHOWS) } }
-                if (filter == null || filter == Tab.MOVIES) item("mv") { GlassChip(Tab.MOVIES, filter == Tab.MOVIES, false, ::toPlay) { onFilter(if (filter == Tab.MOVIES) null else Tab.MOVIES) } }
-                if (filter == null) item("nh") { GlassChip("New & Hot", false, false, ::toPlay, onNewHot) }
-                if (filter == null) item("ml") { GlassChip("My List", false, false, ::toPlay, onMyList) }
-                item("cat") { GlassChip(Tab.CATEGORIES, showCats, true, ::toPlay, onCats) }
+            LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = if (isTv) 24.dp else 18.dp, end = 18.dp, top = 4.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (filter != null) item("clr") { Box(Modifier.size(38.dp).clip(CircleShape).background(Color(0x28FFFFFF)).border(0.8.dp, Color(0x3DFFFFFF), CircleShape).clickable { onFilter(null) }, Alignment.Center) { Icon(Icons.Filled.Close, "Clear", tint = Color.White, modifier = Modifier.size(18.dp)) } }
+                if (filter == null || filter == Tab.TV_SHOWS) item("tv") { GlassChip(Tab.TV_SHOWS, filter == Tab.TV_SHOWS, true, false, ::toPlay) { onFilter(if (filter == Tab.TV_SHOWS) null else Tab.TV_SHOWS) } }
+                if (filter == null || filter == Tab.MOVIES) item("mv") { GlassChip(Tab.MOVIES, filter == Tab.MOVIES, false, false, ::toPlay) { onFilter(if (filter == Tab.MOVIES) null else Tab.MOVIES) } }
+                if (filter == null) item("nh") { GlassChip("New & Hot", false, false, false, ::toPlay, onNewHot) }
+                item("cat") { GlassChip(Tab.CATEGORIES, showCats, true, true, ::toPlay, onCats) }
             }
         }
     }
@@ -192,11 +201,11 @@ private fun TopIcon(onDown: (KeyEvent) -> Boolean, onClick: () -> Unit, draw: @C
 }
 
 @Composable
-private fun GlassChip(label: String, sel: Boolean, chevron: Boolean, onDown: (KeyEvent) -> Boolean, onClick: () -> Unit) {
+private fun GlassChip(label: String, sel: Boolean, isPill: Boolean, chevron: Boolean, onDown: (KeyEvent) -> Boolean, onClick: () -> Unit) {
     var f by remember { mutableStateOf(false) }
-    Row(Modifier.height(34.dp).graphicsLayer { val s = if (f) 1.06f else 1f; scaleX = s; scaleY = s }.clip(RoundedCornerShape(10.dp)).background(if (sel) Color.White else Color(0x26FFFFFF)).border(if (f) 1.8.dp else 0.5.dp, if (f) Color.White else Color(0x1EFFFFFF), RoundedCornerShape(10.dp)).onPreviewKeyEvent(onDown).onFocusChanged { f = it.isFocused }.clickable(onClick = onClick).padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(label, color = if (sel) Color.Black else Color.White, fontSize = 13.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold)
-        if (chevron) Icon(Icons.Filled.KeyboardArrowDown, null, tint = if (sel) Color.Black else Color.White, modifier = Modifier.size(15.dp))
+    val shape = RoundedCornerShape(if (isPill) 50 else 30)
+    Row(Modifier.height(38.dp).graphicsLayer { val s = if (f) 1.07f else 1f; scaleX = s; scaleY = s }.clip(shape).background(if (sel) Color.White else Color(0x28FFFFFF)).border(if (f) 1.8.dp else 0.8.dp, if (f) Color.White else Color(0x3DFFFFFF), shape).onPreviewKeyEvent(onDown).onFocusChanged { f = it.isFocused }.clickable(onClick = onClick).padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, color = if (sel) Color.Black else Color.White, fontSize = 13.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold)
+        if (chevron) Icon(Icons.Filled.KeyboardArrowDown, null, tint = if (sel) Color.Black else Color.White, modifier = Modifier.size(16.dp))
     }
 }
-
