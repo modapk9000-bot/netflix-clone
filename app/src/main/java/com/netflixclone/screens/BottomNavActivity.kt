@@ -1,15 +1,16 @@
 package com.netflixclone.screens
 
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
@@ -20,8 +21,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -38,17 +39,27 @@ import androidx.core.view.WindowCompat
 import androidx.fragment.app.Fragment
 import com.netflixclone.R
 import com.netflixclone.databinding.ActivityBottomNavBinding
+import com.netflixclone.plugins.ProfileAvatarBox
+import com.netflixclone.plugins.ProfileStore
+import com.netflixclone.plugins.WhoIsWatchingOverlay
 
 object TabSignals {
     var newHotTick by mutableStateOf(0)
     var myNetflixTick by mutableStateOf(0)
     var activeTab by mutableStateOf(0)
+    var activeOverlay by mutableStateOf<String?>(null)
     internal var switcher: ((Int) -> Unit)? = null
     fun openTab(index: Int) { switcher?.invoke(index) }
+    fun openOverlay(name: String?) { activeOverlay = name }
+    fun openCast(ctx: Context) {
+        val ok = runCatching { ctx.startActivity(Intent(Settings.ACTION_CAST_SETTINGS)) }.isSuccess
+        if (!ok) Toast.makeText(ctx, "No cast devices found on this network", Toast.LENGTH_SHORT).show()
+    }
 }
 
 class BottomNavActivity : BaseActivity() {
     private lateinit var binding: ActivityBottomNavBinding
+    private lateinit var overlayView: ComposeView
     private val fragmentFirstDisplay = mutableListOf(false, false, false)
 
     private val feedFragment = FeedFragment()
@@ -61,11 +72,13 @@ class BottomNavActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        ProfileStore.init(this)
 
         binding = ActivityBottomNavBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
         TabSignals.activeTab = 0
+        TabSignals.activeOverlay = "profile"
         TabSignals.switcher = { selectTab(it) }
         setupUI()
     }
@@ -84,6 +97,19 @@ class BottomNavActivity : BaseActivity() {
                 if (idx == 2) startActivity(Intent(this, SearchActivity::class.java)) else selectTab(idx)
             }
         }
+
+        overlayView = ComposeView(this)
+        binding.bottomNavLayout.addView(overlayView, FrameLayout.LayoutParams(-1, -1))
+        overlayView.setContent {
+            val ov = TabSignals.activeOverlay
+            LaunchedEffect(ov) { overlayView.visibility = if (ov != null) View.VISIBLE else View.GONE }
+            when (ov) {
+                "profile" -> WhoIsWatchingOverlay(this) { TabSignals.activeOverlay = null }
+                "notifications" -> NotificationsSheet(this) { TabSignals.activeOverlay = null }
+                "downloads" -> DownloadsSheet(this) { TabSignals.activeOverlay = null }
+                "settings" -> ProfileSettingsSheet(this) { TabSignals.activeOverlay = null }
+            }
+        }
     }
 
     private fun selectTab(idx: Int) {
@@ -99,6 +125,9 @@ class BottomNavActivity : BaseActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
+            if (event.keyCode == KeyEvent.KEYCODE_BACK && TabSignals.activeOverlay != null && TabSignals.activeOverlay != "profile") {
+                TabSignals.activeOverlay = null; return true
+            }
             val focused = currentFocus
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP && focused != null && isDescendantOf(focused, binding.floatingNavBar)) {
                 if (binding.container.requestFocus(View.FOCUS_UP)) return true
@@ -121,9 +150,9 @@ class BottomNavActivity : BaseActivity() {
 private fun FloatingNetflixNavBar(selected: Int, onSelect: (Int) -> Unit) {
     val cfg = LocalConfiguration.current
     val isTv = remember(cfg) { (cfg.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION || cfg.screenWidthDp > cfg.screenHeightDp }
+    val activeProfile = ProfileStore.activeProfile
     Box(
-        Modifier.fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000), Color(0xE8000000))))
+        Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000), Color(0xE8000000))))
             .navigationBarsPadding().padding(horizontal = if (isTv) 120.dp else 22.dp, vertical = 10.dp),
         Alignment.Center
     ) {
@@ -135,21 +164,13 @@ private fun FloatingNetflixNavBar(selected: Int, onSelect: (Int) -> Unit) {
                 .padding(horizontal = 10.dp),
             Arrangement.SpaceEvenly, Alignment.CenterVertically
         ) {
-            NavPillItem("Home", selected == 0, { onSelect(0) }) { active ->
-                Icon(if (active) Icons.Filled.Home else Icons.Outlined.Home, "Home", tint = if (active) Color.White else Color(0xFF8E8E9A), modifier = Modifier.size(22.dp))
-            }
+            NavPillItem("Home", selected == 0, { onSelect(0) }) { active -> Icon(if (active) Icons.Filled.Home else Icons.Outlined.Home, "Home", tint = if (active) Color.White else Color(0xFF8E8E9A), modifier = Modifier.size(22.dp)) }
             NavPillItem("New & Hot", selected == 1, { onSelect(1) }) { active ->
                 val tint = if (active) Color.White else Color(0xFF8E8E9A)
-                Box(Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)).background(if (active) Color.White else Color.Transparent).border(1.5.dp, tint, RoundedCornerShape(5.dp)), Alignment.Center) {
-                    Icon(Icons.Filled.PlayArrow, "New & Hot", tint = if (active) Color.Black else tint, modifier = Modifier.size(13.dp))
-                }
+                Box(Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)).background(if (active) Color.White else Color.Transparent).border(1.5.dp, tint, RoundedCornerShape(5.dp)), Alignment.Center) { Icon(Icons.Filled.PlayArrow, "New & Hot", tint = if (active) Color.Black else tint, modifier = Modifier.size(13.dp)) }
             }
-            NavPillItem("Search", selected == 2, { onSelect(2) }) { active ->
-                Icon(Icons.Filled.Search, "Search", tint = if (active) Color.White else Color(0xFF8E8E9A), modifier = Modifier.size(22.dp))
-            }
-            NavPillItem("My Netflix", selected == 3, { onSelect(3) }) { active ->
-                NetflixSmileAvatar(22.dp, Color(0xFF2B88D8), Color(0xFF145299), active)
-            }
+            NavPillItem("Search", selected == 2, { onSelect(2) }) { active -> Icon(Icons.Filled.Search, "Search", tint = if (active) Color.White else Color(0xFF8E8E9A), modifier = Modifier.size(22.dp)) }
+            NavPillItem("My Netflix", selected == 3, { onSelect(3) }) { active -> ProfileAvatarBox(activeProfile, 22.dp, active) }
         }
     }
 }
@@ -163,10 +184,7 @@ private fun RowScope.NavPillItem(label: String, active: Boolean, onClick: () -> 
             .border(if (f) 1.6.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(22.dp))
             .onFocusChanged { f = it.isFocused }.clickable(onClick = onClick),
         Arrangement.Center, Alignment.CenterHorizontally
-    ) {
-        icon(active); Spacer(Modifier.height(3.dp))
-        Text(label, color = if (active) Color.White else Color(0xFF8E8E9A), fontSize = 10.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
-    }
+    ) { icon(active); Spacer(Modifier.height(3.dp)); Text(label, color = if (active) Color.White else Color(0xFF8E8E9A), fontSize = 10.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1) }
 }
 
 @Composable
@@ -189,9 +207,7 @@ fun NetflixSmileAvatar(sizeDp: Dp, topColor: Color, botColor: Color, bordered: B
 fun NetflixCastIcon(modifier: Modifier = Modifier.size(22.dp)) {
     Canvas(modifier) {
         val sw = 1.7.dp.toPx(); val l = 2.dp.toPx(); val t = 3.dp.toPx(); val r = size.width - 2.dp.toPx(); val b = size.height - 3.dp.toPx()
-        val p = Path().apply {
-            moveTo(l, b - 8.dp.toPx()); lineTo(l, t); lineTo(r, t); lineTo(r, b); lineTo(l + 10.dp.toPx(), b)
-        }
+        val p = Path().apply { moveTo(l, b - 8.dp.toPx()); lineTo(l, t); lineTo(r, t); lineTo(r, b); lineTo(l + 10.dp.toPx(), b) }
         drawPath(p, Color.White, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
         drawCircle(Color.White, 1.3.dp.toPx(), Offset(l + 1.dp.toPx(), b - 1.dp.toPx()))
         drawArc(Color.White, -90f, 90f, false, Offset(l - 4.dp.toPx(), b - 5.dp.toPx()), Size(9.dp.toPx(), 9.dp.toPx()), style = Stroke(sw, cap = StrokeCap.Round))
@@ -223,4 +239,3 @@ fun NetflixBellIcon(modifier: Modifier = Modifier.size(21.dp)) {
         drawArc(Color.White, 0f, 180f, false, Offset(mx - 2.dp.toPx(), size.height * 0.72f), Size(4.dp.toPx(), 3.8.dp.toPx()), style = Stroke(sw, cap = StrokeCap.Round))
     }
 }
-
