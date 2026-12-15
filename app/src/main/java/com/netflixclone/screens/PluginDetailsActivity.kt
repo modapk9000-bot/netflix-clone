@@ -103,8 +103,8 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
     val title = data?.title?.takeIf { it.isNotBlank() } ?: quick?.title?.takeIf { it.isNotBlank() }
         ?: cached?.title?.takeIf { it.isNotBlank() && !it.equals(apiName, true) }
         ?: fTitle.takeIf { it.isNotBlank() && !it.equals(apiName, true) } ?: ""
-    val playTitle = title.ifBlank { apiName ?: "Nightflix" }
-    val hero = data?.backdropUrl ?: quick?.backdropUrl ?: data?.posterUrl ?: cached?.posterUrl ?: fPoster
+    val playTitle = title.ifBlank { "Netflix" }
+    val hero = PluginRepository.toBackdropUrl(data?.backdropUrl ?: quick?.backdropUrl ?: data?.posterUrl ?: cached?.posterUrl ?: fPoster)
     val posterSave = data?.posterUrl ?: quick?.posterUrl ?: cached?.posterUrl ?: fPoster
     val isSeries = data?.isSeries ?: quick?.isSeries ?: false
     val eps = data?.episodes.orEmpty()
@@ -155,7 +155,6 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("N ", color = Color(0xFFE50914), fontSize = 14.sp, fontWeight = FontWeight.Black)
                         Text(if (isSeries) "SERIES" else "FILM", color = Color(0xFFB8B8C2), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                        apiName?.let { Text(it, color = Color.White, fontSize = 10.5.sp, modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFF23232B)).padding(horizontal = 6.dp, vertical = 2.dp)) }
                     }
                 }
                 if (title.isNotBlank()) Text(title, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
@@ -203,7 +202,7 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
                             },
                             onToggleRateMenu = { showRate = !showRate },
                             onSelectRate = { r -> rating = WatchHistoryStore.setRating(act, savedEntry(), r); showRate = false },
-                            onShare = { act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Watch $playTitle on Nightflix") }, "Share")) },
+                            onShare = { act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Watch $playTitle on Netflix") }, "Share")) },
                             onServers = { playTop(true) }
                         )
                     }
