@@ -22,6 +22,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.lagradost.cloudstream3.Episode
 import com.netflixclone.databinding.ActivityPlayerBinding
+import com.netflixclone.plugins.DownloadStore
 import com.netflixclone.plugins.PluginRepository
 import com.netflixclone.plugins.WatchHistoryStore
 import kotlinx.coroutines.*
@@ -38,22 +39,13 @@ class PlayerActivity : AppCompatActivity() {
     private val playerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private var exoPlayer: ExoPlayer? = null
-    private var streamUrl = ""
-    private var playPos = 0L
-    private var playReady = true
-    private var triedHls = false
-    private var resumeInit = false
+    private var streamUrl = ""; private var playPos = 0L; private var playReady = true
+    private var triedHls = false; private var resumeInit = false
+    private var mediaId = 0; private var mediaTitle = "Netflix"; private var baseTitle = "Netflix"
+    private var epLabel: String? = null; private var posterUrl: String? = null; private var isSeries = false
+    private var epQueue: List<EpSlot> = emptyList(); private var nextEp: EpSlot? = null; private var switching = false
 
-    private var mediaId = 0
-    private var mediaTitle = "Netflix"
-    private var baseTitle = "Netflix"
-    private var epLabel: String? = null
-    private var posterUrl: String? = null
-    private var isSeries = false
-
-    private var epQueue: List<EpSlot> = emptyList()
-    private var nextEp: EpSlot? = null
-    private var switching = false
+    private val isOffline get() = streamUrl.startsWith("file://", true) || streamUrl.startsWith("content://", true)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -63,8 +55,7 @@ class PlayerActivity : AppCompatActivity() {
 
         binding = ActivityPlayerBinding.inflate(layoutInflater)
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK); addView(binding.root, FrameLayout.LayoutParams(-1, -1)) }
-        setContentView(root)
-        hideSystemUi()
+        setContentView(root); hideSystemUi()
 
         streamUrl = intent.getStringExtra(EXTRA_STREAM_URL).orEmpty().trim()
         mediaTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Netflix" }
@@ -76,6 +67,7 @@ class PlayerActivity : AppCompatActivity() {
 
         binding.playerTitleText.text = mediaTitle
         binding.backButton.setOnClickListener { finish() }
+        binding.playerView.setShowNextButton(false); binding.playerView.setShowPreviousButton(false)
 
         proControls = PlayerProControls(this, binding.playerView, binding.playerTitleBar, { exoPlayer }, { switchToNextEpisode() })
         proControls.attach(root)
@@ -86,7 +78,7 @@ class PlayerActivity : AppCompatActivity() {
             val saved = if (exp >= 0L) exp else WatchHistoryStore.getResumePosition(this, mediaId, epLabel)
             if (saved > 5_000L) { playPos = saved; proControls.showHud("Resuming ${WatchHistoryStore.formatTime(saved)}", 1600L) }
         }
-        if (isSeries && mediaId != 0) loadEpisodeQueue()
+        if (isSeries && mediaId != 0 && !isOffline) loadEpisodeQueue()
     }
 
     private fun loadEpisodeQueue() {
@@ -104,7 +96,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun refreshNextEpisode() {
         val tag = epLabel
-        if (epQueue.isEmpty() || tag.isNullOrBlank()) { nextEp = null; proControls.setNextEpisodeLabel(null); return }
+        if (isOffline || epQueue.isEmpty() || tag.isNullOrBlank()) { nextEp = null; proControls.setNextEpisodeLabel(null); return }
         val m = EP_TAG_REGEX.find(tag)
         val idx = if (m != null) epQueue.indexOfFirst { it.s == m.groupValues[1].toIntOrNull() && it.e == m.groupValues[2].toIntOrNull() }
         else epQueue.indexOfFirst { it.tag.equals(tag, true) }
@@ -127,8 +119,7 @@ class PlayerActivity : AppCompatActivity() {
                 binding.playerTitleText.text = mediaTitle; triedHls = false; playReady = true
                 val saved = WatchHistoryStore.getResumePosition(this@PlayerActivity, mediaId, target.tag)
                 playPos = if (saved > 5_000L) saved else 0L
-                refreshNextEpisode(); switching = false; proControls.showHud("Playing ${target.tag}", 1300L)
-                initializePlayer()
+                refreshNextEpisode(); switching = false; proControls.showHud("Playing ${target.tag}", 1300L); initializePlayer()
             }.onFailure { err ->
                 switching = false; binding.loadingSpinner.visibility = View.GONE
                 proControls.showHud("Failed to load ${target.tag}", 1500L)
@@ -158,7 +149,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun initializePlayer() {
         if (exoPlayer != null) return
         val url = streamUrl
-        if (url.isEmpty()) { Toast.makeText(this, "No stream URL available", Toast.LENGTH_SHORT).show(); finish(); return }
+        if (url.isEmpty()) { Toast.makeText(this, "No stream URL", Toast.LENGTH_SHORT).show(); finish(); return }
 
         val hdrs = mutableMapOf<String, String>()
         PluginRepository.lastStreamHeaders.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank() && !k.equals("Host", true)) hdrs[k] = v }
@@ -173,8 +164,7 @@ class PlayerActivity : AppCompatActivity() {
         val player = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(15000, 30000, 2500, 5000).build()).build()
 
-        val isLocal = url.startsWith("file://", true) || url.startsWith("content://", true)
-        val hls = !isLocal && url.contains("m3u8", true)
+        val hls = url.contains(".m3u8", true) || (!isOffline && url.contains("m3u8", true))
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(st: Int) {
                 binding.loadingSpinner.visibility = if (st == Player.STATE_BUFFERING || switching) View.VISIBLE else View.GONE
@@ -183,7 +173,7 @@ class PlayerActivity : AppCompatActivity() {
             override fun onIsPlayingChanged(playing: Boolean) { if (!playing && player.playbackState == Player.STATE_READY) saveProgress(player, false) }
             override fun onPlayerError(err: PlaybackException) {
                 val cErr = err.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED || err.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
-                if (!isLocal && !hls && !triedHls && cErr) { triedHls = true; player.setMediaItem(buildMediaItem(url, true)); player.prepare(); player.play(); return }
+                if (!isOffline && !hls && !triedHls && cErr) { triedHls = true; player.setMediaItem(buildMediaItem(url, true)); player.prepare(); player.play(); return }
                 binding.loadingSpinner.visibility = View.GONE
                 val d = err.cause?.message?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
                 Toast.makeText(this@PlayerActivity, "Playback error: ${err.errorCodeName}$d", Toast.LENGTH_LONG).show()
@@ -199,10 +189,12 @@ class PlayerActivity : AppCompatActivity() {
         val b = MediaItem.Builder().setUri(url)
         if (hls) b.setMimeType(MimeTypes.APPLICATION_M3U8)
         var def = false
-        val subs = PluginRepository.lastSubtitles.filter { it.url.startsWith("http", true) }.map { sub ->
-            val d = !def && sub.lang.contains("en", true); if (d) def = true
-            MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url)).setMimeType(guessMime(sub.url))
-                .setLanguage(sub.lang).setLabel(sub.lang).setSelectionFlags(if (d) C.SELECTION_FLAG_DEFAULT else 0).build()
+        val subPairs = if (isOffline) DownloadStore.getLocalSubtitles(this, url)
+        else PluginRepository.lastSubtitles.filter { it.url.startsWith("http", true) }.map { it.lang to it.url }
+        val subs = subPairs.map { (lang, subUri) ->
+            val d = !def && lang.contains("en", true); if (d) def = true
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(subUri)).setMimeType(guessMime(subUri))
+                .setLanguage(lang).setLabel(lang).setSelectionFlags(if (d) C.SELECTION_FLAG_DEFAULT else 0).build()
         }
         if (subs.isNotEmpty()) b.setSubtitleConfigurations(subs)
         return b.build()
@@ -275,4 +267,3 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 }
-
