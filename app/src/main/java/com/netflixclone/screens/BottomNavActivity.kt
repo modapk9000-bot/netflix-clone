@@ -29,6 +29,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
@@ -39,6 +41,7 @@ import androidx.core.view.WindowCompat
 import androidx.fragment.app.Fragment
 import com.netflixclone.R
 import com.netflixclone.databinding.ActivityBottomNavBinding
+import com.netflixclone.plugins.ManageProfilesOverlay
 import com.netflixclone.plugins.PluginRepository
 import com.netflixclone.plugins.ProfileAvatarBox
 import com.netflixclone.plugins.ProfileStore
@@ -49,6 +52,8 @@ object TabSignals {
     var myNetflixTick by mutableStateOf(0)
     var activeTab by mutableStateOf(0)
     var activeOverlay by mutableStateOf<String?>(null)
+    var myNetflixTargetCenter by mutableStateOf<Offset?>(null)
+    var myNetflixTargetSizePx by mutableStateOf(0f)
     internal var switcher: ((Int) -> Unit)? = null
     fun openTab(index: Int) { switcher?.invoke(index) }
     fun openOverlay(name: String?) { activeOverlay = name }
@@ -106,7 +111,8 @@ class BottomNavActivity : BaseActivity() {
             val ov = TabSignals.activeOverlay
             LaunchedEffect(ov) { overlayView.visibility = if (ov != null) View.VISIBLE else View.GONE }
             when (ov) {
-                "profile" -> WhoIsWatchingOverlay(this) { TabSignals.activeOverlay = null }
+                "profile" -> WhoIsWatchingOverlay(this, TabSignals.myNetflixTargetCenter, TabSignals.myNetflixTargetSizePx) { TabSignals.activeOverlay = null }
+                "manage_profiles" -> ManageProfilesOverlay(this) { TabSignals.activeOverlay = null }
                 "notifications" -> NotificationsSheet(this) { TabSignals.activeOverlay = null }
                 "downloads" -> DownloadsSheet(this) { TabSignals.activeOverlay = null }
                 "settings" -> ProfileSettingsSheet(this) { TabSignals.activeOverlay = null }
@@ -172,7 +178,16 @@ private fun FloatingNetflixNavBar(selected: Int, onSelect: (Int) -> Unit) {
                 Box(Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)).background(if (active) Color.White else Color.Transparent).border(1.5.dp, tint, RoundedCornerShape(5.dp)), Alignment.Center) { Icon(Icons.Filled.PlayArrow, "New & Hot", tint = if (active) Color.Black else tint, modifier = Modifier.size(13.dp)) }
             }
             NavPillItem("Search", selected == 2, { onSelect(2) }) { active -> Icon(Icons.Filled.Search, "Search", tint = if (active) Color.White else Color(0xFF8E8E9A), modifier = Modifier.size(22.dp)) }
-            NavPillItem("My Netflix", selected == 3, { onSelect(3) }) { active -> ProfileAvatarBox(activeProfile, 22.dp, active) }
+            NavPillItem("My Netflix", selected == 3, { onSelect(3) }) { active ->
+                Box(Modifier.onGloballyPositioned { coords ->
+                    val pos = coords.positionInRoot()
+                    val w = coords.size.width.toFloat(); val h = coords.size.height.toFloat()
+                    if (w > 0f && h > 0f) {
+                        TabSignals.myNetflixTargetCenter = Offset(pos.x + w / 2f, pos.y + h / 2f)
+                        TabSignals.myNetflixTargetSizePx = w
+                    }
+                }) { ProfileAvatarBox(activeProfile, 22.dp, active) }
+            }
         }
     }
 }
