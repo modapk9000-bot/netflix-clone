@@ -11,8 +11,6 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.netflixclone.data.FeedItem
 import com.netflixclone.data_models.Media
 import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
@@ -40,8 +38,6 @@ object PluginRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val crashDone = AtomicBoolean(false)
-    private val warmupMutex = Mutex()
-    private val warmed = ConcurrentHashMap.newKeySet<String>()
     private val mediaCache = ConcurrentHashMap<Int, PluginMediaItem>()
     private val detailsCache = ConcurrentHashMap<Int, ResolvedPluginContent>()
     private val homeCache = ConcurrentHashMap<String, Pair<Long, List<FeedItem>>>()
@@ -80,7 +76,7 @@ object PluginRepository {
         val raw = ctx.applicationContext.getSharedPreferences(META_PREFS, 0).getString("m_$id", null) ?: return null
         return runCatching {
             val o = JSONObject(raw); val a = o.optJSONArray("g") ?: JSONArray()
-            QuickMediaMeta(o.optString("t"), o.optInt("y").takeIf { it > 0 }, o.optBoolean("s"), o.optString("r").ifBlank { null }, List(a.length()) { a.optString(it) }.filter { it.isNotBlank() }, o.optString("p").ifBlank { null }, o.optString("b").ifBlank { null })
+            QuickMediaMeta(o.optString("t"), o.optInt("y").takeIf { it > 0 }, o.optBoolean("s"), o.optString("r").ifBlank { null }, List(a.length()) { a.optString(it) }.filter { it.isNotBlank() }, o.optString("p").ifBlank { null }, toBackdropUrl(o.optString("b").ifBlank { null }))
         }.getOrNull()
     }
 
@@ -154,40 +150,37 @@ object PluginRepository {
         detailsCache[mediaId]?.let { return Result.success(it) }
         val app = context.applicationContext
         val job = synchronized(inFlight) {
-            inFlight[mediaId]?.takeIf { it.isActive } ?: scope.async { fetchWarm(app, mediaId) }.also { d ->
+            inFlight[mediaId]?.takeIf { it.isActive } ?: scope.async { doLoad(app, mediaId, priority) }.also { d ->
                 inFlight[mediaId] = d; d.invokeOnCompletion { synchronized(inFlight) { if (inFlight[mediaId] === d) inFlight.remove(mediaId) } }
             }
         }
         return job.await()
     }
 
-    private suspend fun fetchWarm(ctx: Context, id: Int): Result<ResolvedPluginContent> {
+    private suspend fun doLoad(ctx: Context, id: Int, prio: Boolean): Result<ResolvedPluginContent> {
         val item = mediaCache[id] ?: return Result.failure(IllegalStateException("Not found"))
         val api = findApi(ctx, item.apiName) ?: return Result.failure(IllegalStateException("${item.apiName} disabled"))
-        val k = item.apiName.lowercase()
-        return if (!warmed.contains(k)) warmupMutex.withLock { detailsCache[id]?.let { return@withLock Result.success(it) }; doLoad(ctx, api, item).also { if (it.isSuccess) warmed.add(k) } } else doLoad(ctx, api, item)
-    }
-
-    private suspend fun doLoad(ctx: Context, api: MainAPI, item: PluginMediaItem): Result<ResolvedPluginContent> {
+        val timeouts = if (prio) longArrayOf(24_000L, 18_000L) else longArrayOf(22_000L)
         var err = "Timed out"
-        for (ms in longArrayOf(12_000L, 16_000L)) {
+        for (i in timeouts.indices) {
             try {
                 var to = true
-                val l = withTimeoutOrNull(ms) {
+                val l = withTimeoutOrNull(timeouts[i]) {
                     val u = item.url; val r = api.load(u) ?: if (!u.startsWith("http", true) && !u.trimStart().startsWith("{") && !u.trimStart().startsWith("[")) api.load(api.fixUrl(u)) else null
                     to = false; r
                 }
-                if (l != null) { val c = buildRes(api, item, l); detailsCache[item.id] = c; saveMeta(ctx, item.id, c); withContext(Dispatchers.Main) { metaVersion++ }; return Result.success(c) }
+                if (l != null) { val c = buildRes(api, item, l); detailsCache[id] = c; saveMeta(ctx, id, c); withContext(Dispatchers.Main) { metaVersion++ }; return Result.success(c) }
                 err = if (to) "Timed out" else "Empty details"
             } catch (ce: CancellationException) { throw ce } catch (t: Throwable) { err = (t.cause ?: t).message ?: "Load failed" }
-            delay(250L)
+            if (i < timeouts.lastIndex) delay(250L)
         }
         return Result.failure(IllegalStateException(err))
     }
 
     private fun buildRes(api: MainAPI, item: PluginMediaItem, l: LoadResponse): ResolvedPluginContent {
         val rate = l.score?.toFloat(10)?.takeIf { it > 0f }?.let { String.format("%.1f", it) } ?: l.rating?.takeIf { it > 0 }?.let { String.format("%.1f", if (it > 100) it / 1000.0 else it.toDouble()) }
-        val p = api.fixUrlNull(l.posterUrl) ?: item.posterUrl; val bg = api.fixUrlNull(l.backgroundPosterUrl) ?: toBackdropUrl(p)
+        val p = api.fixUrlNull(l.posterUrl) ?: item.posterUrl
+        val bg = toBackdropUrl(api.fixUrlNull(l.backgroundPosterUrl) ?: p)
         val cast = l.actors.orEmpty().map { it.actor.name }.filter { it.isNotBlank() }.distinct()
         val recs = l.recommendations.orEmpty().mapNotNull { mapItem(api, it) }.distinctBy(::idOf)
         val isTv = l is TvSeriesLoadResponse || l is AnimeLoadResponse
@@ -223,4 +216,3 @@ object PluginRepository {
         return toMedia(PluginMediaItem(id, t, item.url, api.name, p, type, yr).also { mediaCache[id] = it })
     }
 }
-
