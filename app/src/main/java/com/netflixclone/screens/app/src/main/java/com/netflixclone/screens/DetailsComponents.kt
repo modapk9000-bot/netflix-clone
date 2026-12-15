@@ -1,11 +1,6 @@
 package com.netflixclone.screens
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,32 +10,49 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import coil.compose.AsyncImage
 import com.lagradost.cloudstream3.Episode
 import com.netflixclone.data_models.Media
 import com.netflixclone.plugins.WatchHistoryStore
 
 @Composable
-internal fun DetailsHeroBanner(hero: String?, title: String, showPlay: Boolean, onBack: () -> Unit, onPlay: () -> Unit) {
+internal fun DetailsHeroBanner(
+    hero: String?, title: String, showPlay: Boolean,
+    onBack: () -> Unit, onCast: () -> Unit, onServers: () -> Unit, onPlay: () -> Unit
+) {
     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF141418))) {
         AsyncImage(hero, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x70000000), Color.Transparent, Color.Black))))
         Box(Modifier.align(Alignment.TopStart).padding(12.dp).size(36.dp).clip(CircleShape).background(Color(0xAA101014)).clickable(onClick = onBack), Alignment.Center) {
-            Icon(Icons.Default.ArrowBack, null, tint = Color.White, modifier = Modifier.size(20.dp))
+            Icon(Icons.Default.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+        Row(Modifier.align(Alignment.TopEnd).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (showPlay) {
+                Box(Modifier.size(36.dp).clip(CircleShape).background(Color(0xAA101014)).clickable(onClick = onServers), Alignment.Center) {
+                    Icon(Icons.Default.Menu, "Servers", tint = Color.White, modifier = Modifier.size(19.dp))
+                }
+            }
+            Box(Modifier.size(36.dp).clip(CircleShape).background(Color(0xAA101014)).clickable(onClick = onCast), Alignment.Center) {
+                NetflixCastIcon(Modifier.size(19.dp))
+            }
+            Box(Modifier.size(36.dp).clip(CircleShape).background(Color(0xAA101014)).clickable(onClick = onBack), Alignment.Center) {
+                Icon(Icons.Default.Close, "Close", tint = Color.White, modifier = Modifier.size(19.dp))
+            }
         }
         if (showPlay) {
             Box(Modifier.align(Alignment.Center).size(54.dp).clip(CircleShape).background(Color(0xAA000000)).border(1.5.dp, Color.White, CircleShape).clickable(onClick = onPlay), Alignment.Center) {
@@ -51,8 +63,11 @@ internal fun DetailsHeroBanner(hero: String?, title: String, showPlay: Boolean, 
 }
 
 @Composable
-internal fun DetailsPlayButtons(playText: String, progress: Float?, busy: Boolean, onPlay: () -> Unit, onServers: () -> Unit) {
-    var playF by remember { mutableStateOf(false) }; var srvF by remember { mutableStateOf(false) }
+internal fun DetailsPlayButtons(
+    playText: String, dlText: String, downloaded: Boolean, progress: Float?, busy: Boolean,
+    onPlay: () -> Unit, onDownload: () -> Unit
+) {
+    var playF by remember { mutableStateOf(false) }; var dlF by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(6.dp)).background(Color.White)
             .border(if (playF) 2.5.dp else 0.dp, if (playF) Color(0xFFE50914) else Color.Transparent, RoundedCornerShape(6.dp))
@@ -69,66 +84,115 @@ internal fun DetailsPlayButtons(playText: String, progress: Float?, busy: Boolea
     }
     Spacer(Modifier.height(8.dp))
     Row(
-        Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF26262E))
-            .border(if (srvF) 2.dp else 0.dp, if (srvF) Color.White else Color.Transparent, RoundedCornerShape(6.dp))
-            .onFocusChanged { srvF = it.isFocused }.clickable(enabled = !busy, onClick = onServers),
+        Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(6.dp))
+            .background(if (downloaded) Color(0xFF1E2B22) else Color(0xFF26262E))
+            .border(if (dlF) 2.dp else 0.dp, if (dlF) Color.White else Color.Transparent, RoundedCornerShape(6.dp))
+            .onFocusChanged { dlF = it.isFocused }.clickable(enabled = !busy, onClick = onDownload),
         Arrangement.Center, Alignment.CenterVertically
     ) {
-        Icon(Icons.Default.Menu, null, tint = Color.White, modifier = Modifier.size(18.dp))
-        Text("  Select Server / Quality", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        if (downloaded) Icon(Icons.Default.Check, null, tint = Color(0xFF46D369), modifier = Modifier.size(19.dp))
+        else NetflixDownloadIcon(Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(dlText, color = if (downloaded) Color(0xFF46D369) else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable
 internal fun DetailsActionSection(
-    inMyList: Boolean, rating: Int, showRateMenu: Boolean,
-    onToggleList: () -> Unit, onToggleRateMenu: () -> Unit, onSelectRate: (Int) -> Unit, onShare: () -> Unit, onServers: () -> Unit
+    inMyList: Boolean, rating: Int, showRateMenu: Boolean, dlLabel: String, isDownloaded: Boolean,
+    onToggleList: () -> Unit, onToggleRateMenu: () -> Unit, onDismissRate: () -> Unit,
+    onSelectRate: (Int) -> Unit, onShare: () -> Unit, onDownload: () -> Unit
 ) {
-    AnimatedVisibility(visible = showRateMenu, enter = fadeIn(), exit = fadeOut()) {
-        Box(Modifier.fillMaxWidth().padding(top = 12.dp), Alignment.Center) {
-            Row(
-                Modifier.shadow(16.dp, RoundedCornerShape(30.dp)).clip(RoundedCornerShape(30.dp))
-                    .background(Color(0xFF1F1F28)).border(1.dp, Color(0x3DFFFFFF), RoundedCornerShape(30.dp))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically
+    Box(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp)) {
+        if (showRateMenu) {
+            Popup(
+                alignment = Alignment.TopCenter,
+                offset = IntOffset(0, -195),
+                onDismissRequest = onDismissRate,
+                properties = PopupProperties(focusable = true)
             ) {
-                RateOption("Not for me", Icons.Outlined.ThumbUp, rating == WatchHistoryStore.RATING_DISLIKE, flip = true) { onSelectRate(WatchHistoryStore.RATING_DISLIKE) }
-                RateOption("I like this", Icons.Default.ThumbUp, rating == WatchHistoryStore.RATING_LIKE) { onSelectRate(WatchHistoryStore.RATING_LIKE) }
-                RateOption("Love this!", Icons.Default.Favorite, rating == WatchHistoryStore.RATING_LOVE, Color(0xFFE50914)) { onSelectRate(WatchHistoryStore.RATING_LOVE) }
+                Row(
+                    Modifier.shadow(20.dp, RoundedCornerShape(34.dp)).clip(RoundedCornerShape(34.dp))
+                        .background(Color(0xF5202029)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(34.dp))
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RateOption("Not for me", rating == WatchHistoryStore.RATING_DISLIKE, { onSelectRate(WatchHistoryStore.RATING_DISLIKE) }) {
+                        Icon(Icons.Outlined.ThumbUp, "Not for me", tint = if (rating == WatchHistoryStore.RATING_DISLIKE) Color(0xFFE50914) else Color.White, modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = 180f })
+                    }
+                    RateOption("I like this", rating == WatchHistoryStore.RATING_LIKE, { onSelectRate(WatchHistoryStore.RATING_LIKE) }) {
+                        Icon(if (rating == WatchHistoryStore.RATING_LIKE) Icons.Default.ThumbUp else Icons.Outlined.ThumbUp, "I like this", tint = if (rating == WatchHistoryStore.RATING_LIKE) Color(0xFF46D369) else Color.White, modifier = Modifier.size(22.dp))
+                    }
+                    RateOption("Love this!", rating == WatchHistoryStore.RATING_LOVE, { onSelectRate(WatchHistoryStore.RATING_LOVE) }) {
+                        DoubleThumbIcon(if (rating == WatchHistoryStore.RATING_LOVE) Color(0xFFE50914) else Color.White)
+                    }
+                }
             }
         }
-    }
 
-    Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp), Arrangement.SpaceAround, Alignment.CenterVertically) {
-        ActionIconItem(if (inMyList) Icons.Default.Check else Icons.Default.Add, "My List", if (inMyList) Color(0xFF46D369) else Color.White, onClick = onToggleList)
-        val rateIcon = when { showRateMenu -> Icons.Default.Close; rating == WatchHistoryStore.RATING_LOVE -> Icons.Default.Favorite; rating == WatchHistoryStore.RATING_LIKE -> Icons.Default.ThumbUp; else -> Icons.Outlined.ThumbUp }
-        val rateLbl = when { showRateMenu -> "Close"; rating == WatchHistoryStore.RATING_LOVE -> "Loved"; rating == WatchHistoryStore.RATING_LIKE -> "Liked"; rating == WatchHistoryStore.RATING_DISLIKE -> "Not for me"; else -> "Rate" }
-        val rateTint = when { !showRateMenu && rating == WatchHistoryStore.RATING_LOVE -> Color(0xFFE50914); !showRateMenu && rating == WatchHistoryStore.RATING_LIKE -> Color(0xFF46D369); else -> Color.White }
-        ActionIconItem(rateIcon, rateLbl, rateTint, flip = !showRateMenu && rating == WatchHistoryStore.RATING_DISLIKE, circleBg = showRateMenu, onClick = onToggleRateMenu)
-        ActionIconItem(Icons.Default.Share, "Share", Color.White, onClick = onShare)
-        ActionIconItem(Icons.Default.Menu, "Servers", Color.White, onClick = onServers)
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceAround, Alignment.CenterVertically) {
+            ActionBtn("My List", false, onToggleList) {
+                Icon(if (inMyList) Icons.Default.Check else Icons.Default.Add, "My List", tint = if (inMyList) Color(0xFF46D369) else Color.White, modifier = Modifier.size(23.dp))
+            }
+            val rateLbl = when { showRateMenu -> "Close"; rating == WatchHistoryStore.RATING_LOVE -> "Loved"; rating == WatchHistoryStore.RATING_LIKE -> "Liked"; rating == WatchHistoryStore.RATING_DISLIKE -> "Not for me"; else -> "Rate" }
+            ActionBtn(rateLbl, showRateMenu, onToggleRateMenu) {
+                when {
+                    showRateMenu -> Icon(Icons.Default.Close, "Close", tint = Color.White, modifier = Modifier.size(21.dp))
+                    rating == WatchHistoryStore.RATING_LOVE -> DoubleThumbIcon(Color(0xFFE50914))
+                    rating == WatchHistoryStore.RATING_LIKE -> Icon(Icons.Default.ThumbUp, "Liked", tint = Color(0xFF46D369), modifier = Modifier.size(21.dp))
+                    rating == WatchHistoryStore.RATING_DISLIKE -> Icon(Icons.Outlined.ThumbUp, "Disliked", tint = Color.White, modifier = Modifier.size(21.dp).graphicsLayer { rotationZ = 180f })
+                    else -> Icon(Icons.Outlined.ThumbUp, "Rate", tint = Color.White, modifier = Modifier.size(21.dp))
+                }
+            }
+            ActionBtn("Share", false, onShare) { NetflixSharePlaneIcon() }
+            ActionBtn(dlLabel, false, onDownload) {
+                if (isDownloaded) Icon(Icons.Default.Check, "Downloaded", tint = Color(0xFF46D369), modifier = Modifier.size(22.dp))
+                else NetflixDownloadIcon(Modifier.size(21.dp))
+            }
+        }
     }
 }
 
 @Composable
-private fun RateOption(label: String, icon: ImageVector, sel: Boolean, tintActive: Color = Color(0xFF46D369), flip: Boolean = false, onClick: () -> Unit) {
+private fun DoubleThumbIcon(tint: Color) {
+    Box(Modifier.size(25.dp), Alignment.Center) {
+        Icon(Icons.Outlined.ThumbUp, null, tint = tint.copy(alpha = 0.72f), modifier = Modifier.size(18.dp).offset(x = (-3).dp, y = (-2).dp))
+        Icon(Icons.Outlined.ThumbUp, null, tint = tint, modifier = Modifier.size(19.dp).offset(x = 3.dp, y = 2.dp))
+    }
+}
+
+@Composable
+fun NetflixSharePlaneIcon(modifier: Modifier = Modifier.size(22.dp)) {
+    Canvas(modifier) {
+        val sw = 1.7.dp.toPx()
+        val p = Path().apply {
+            moveTo(2.dp.toPx(), size.height * 0.44f)
+            lineTo(size.width - 2.dp.toPx(), 3.dp.toPx())
+            lineTo(size.width * 0.56f, size.height - 2.dp.toPx())
+            lineTo(size.width * 0.42f, size.height * 0.56f)
+            close()
+        }
+        drawPath(p, Color.White, style = Stroke(sw, join = StrokeJoin.Round))
+        drawLine(Color.White, Offset(size.width * 0.42f, size.height * 0.56f), Offset(size.width - 2.dp.toPx(), 3.dp.toPx()), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun RateOption(label: String, sel: Boolean, onClick: () -> Unit, icon: @Composable () -> Unit) {
     var f by remember { mutableStateOf(false) }
     Column(Modifier.clip(RoundedCornerShape(10.dp)).border(if (f) 1.5.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(10.dp)).onFocusChanged { f = it.isFocused }.clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, label, tint = if (sel) tintActive else Color.White, modifier = Modifier.size(22.dp).graphicsLayer { if (flip) rotationZ = 180f })
-        Spacer(Modifier.height(4.dp))
+        icon(); Spacer(Modifier.height(5.dp))
         Text(label, color = if (sel) Color.White else Color(0xFFB8B8C2), fontSize = 11.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
     }
 }
 
 @Composable
-private fun ActionIconItem(icon: ImageVector, label: String, tint: Color, flip: Boolean = false, circleBg: Boolean = false, onClick: () -> Unit) {
+private fun ActionBtn(label: String, circleBg: Boolean, onClick: () -> Unit, icon: @Composable () -> Unit) {
     var f by remember { mutableStateOf(false) }
-    Column(Modifier.clip(RoundedCornerShape(10.dp)).border(if (f) 1.5.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(10.dp)).onFocusChanged { f = it.isFocused }.clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(34.dp).clip(CircleShape).background(if (circleBg) Color(0xFF2B2B36) else Color.Transparent).border(if (circleBg) 1.dp else 0.dp, if (circleBg) Color(0x55FFFFFF) else Color.Transparent, CircleShape), Alignment.Center) {
-            Icon(icon, label, tint = tint, modifier = Modifier.size(22.dp).graphicsLayer { if (flip) rotationZ = 180f })
-        }
+    Column(Modifier.clip(RoundedCornerShape(10.dp)).border(if (f) 1.5.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(10.dp)).onFocusChanged { f = it.isFocused }.clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(34.dp).clip(CircleShape).background(if (circleBg) Color(0xFF2B2B36) else Color.Transparent).border(if (circleBg) 1.2.dp else 0.dp, if (circleBg) Color(0x66FFFFFF) else Color.Transparent, CircleShape), Alignment.Center) { icon() }
         Spacer(Modifier.height(3.dp))
-        Text(label, color = Color(0xFFB8B8C2), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = Color(0xFFB8B8C2), fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -143,7 +207,7 @@ internal fun DetailsTabBtn(label: String, sel: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun DetailsEpRow(idx: Int, ep: Episode, fb: String?, onPlay: () -> Unit, onSrv: () -> Unit) {
+internal fun DetailsEpRow(idx: Int, ep: Episode, fb: String?, downloaded: Boolean, onPlay: () -> Unit, onDownload: () -> Unit) {
     val num = ep.episode ?: (idx + 1); val name = ep.name?.ifBlank { null } ?: "Episode $num"
     var f by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clip(RoundedCornerShape(8.dp)).border(if (f) 1.5.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(8.dp)).onFocusChanged { f = it.isFocused }.clickable(onClick = onPlay).padding(6.dp)) {
@@ -157,7 +221,10 @@ internal fun DetailsEpRow(idx: Int, ep: Episode, fb: String?, onPlay: () -> Unit
                 Text("$num. $name", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 ep.runTime?.takeIf { it > 0 }?.let { Text("${it}m", color = Color(0xFF9A9AA6), fontSize = 12.sp) }
             }
-            Text("HD", color = Color.White, fontSize = 11.sp, modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xFF24242E)).clickable(onClick = onSrv).padding(horizontal = 8.dp, vertical = 6.dp))
+            Box(Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onDownload), Alignment.Center) {
+                if (downloaded) Icon(Icons.Default.Check, "Downloaded", tint = Color(0xFF46D369), modifier = Modifier.size(20.dp))
+                else NetflixDownloadIcon(Modifier.size(19.dp))
+            }
         }
         ep.description?.takeIf { it.isNotBlank() }?.let { Text(it, color = Color(0xFF9E9EA8), fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp)) }
     }
@@ -176,3 +243,4 @@ internal fun DetailsRecRow(row: List<Media>, onOpen: (Int, String, String?) -> U
         repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
     }
 }
+
