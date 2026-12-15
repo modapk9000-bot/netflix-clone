@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
+import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.Switch
 import androidx.compose.material.SwitchDefaults
 import androidx.compose.material.Text
@@ -120,20 +121,26 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(item.title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val meta = listOfNotNull(item.episodeLabel, item.qualityLabel).joinToString("  •  ")
+                                if (meta.isNotBlank()) Text(meta, color = Color(0xFFB4B4C2), fontSize = 11.5.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
                                 val sizeStr = DownloadStore.formatSize(prog?.bytes?.takeIf { it > 0L } ?: localFile?.length() ?: item.fileBytes)
-                                val sub = when {
-                                    prog != null -> listOfNotNull(prog.status, sizeStr.ifBlank { null }).joinToString("  •  ")
-                                    localFile != null -> listOfNotNull(item.episodeLabel, item.qualityLabel, sizeStr.ifBlank { null }, "Offline").joinToString("  •  ")
-                                    else -> listOfNotNull(item.episodeLabel, item.qualityLabel).joinToString("  •  ")
+                                val statusLine = when {
+                                    prog != null -> listOfNotNull(prog.status, sizeStr.ifBlank { null }).joinToString(" • ")
+                                    localFile != null -> listOfNotNull(sizeStr.ifBlank { null }, "Offline").joinToString(" • ")
+                                    else -> "Saved"
                                 }
-                                Text(sub, color = if (prog?.percent == -1) Color(0xFFFF6B6B) else if (localFile != null && prog == null) Color(0xFF46D369) else Color(0xFF9A9AA8), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
+                                Text(statusLine, color = if (prog?.percent == -1) Color(0xFFFF6B6B) else if (localFile != null && prog == null) Color(0xFF46D369) else Color(0xFF9A9AA8), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
                             }
                             Box(Modifier.size(34.dp).clip(CircleShape).clickable { DownloadStore.remove(act, item.key) }, Alignment.Center) { Icon(if (isBusy) Icons.Filled.Close else Icons.Filled.Delete, "Delete", tint = Color(0xFF9A9AA8), modifier = Modifier.size(19.dp)) }
                         }
                         if (isBusy) {
                             Spacer(Modifier.height(8.dp))
-                            Box(Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF282834))) {
-                                Box(Modifier.fillMaxHeight().fillMaxWidth((prog!!.percent / 100f).coerceIn(0.03f, 1f)).background(Color(0xFFE50914)))
+                            if (prog!!.percent == 0) {
+                                LinearProgressIndicator(Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(2.dp)), color = Color(0xFFE50914), backgroundColor = Color(0xFF282834))
+                            } else {
+                                Box(Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF282834))) {
+                                    Box(Modifier.fillMaxHeight().fillMaxWidth((prog.percent / 100f).coerceIn(0.03f, 1f)).background(Color(0xFFE50914)))
+                                }
                             }
                         }
                     }
@@ -157,10 +164,16 @@ internal fun ProfileSettingsSheet(act: FragmentActivity, onClose: () -> Unit) {
         ) {
             Box(Modifier.align(Alignment.CenterHorizontally).width(40.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x44FFFFFF)))
             Spacer(Modifier.height(6.dp))
-            SettingsRow(Icons.Outlined.Settings, "Extensions & Repositories", "Add repos, shortcodes (megarepo) & .cs3 plugins") { onClose(); act.startActivity(Intent(act, PluginsActivity::class.java)) }
+            SettingsRow(Icons.Outlined.Settings, "Extensions & Repositories", "Repos, shortcodes & .cs3 plugins") {
+                onClose()
+                act.startActivity(Intent(act, PluginsActivity::class.java))
+                @Suppress("DEPRECATION") act.overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+            }
+            SettingsRow(Icons.Filled.Edit, "Manage Profiles", "Add, edit, or delete user profiles") { TabSignals.activeOverlay = "manage_profiles" }
+            SettingsRow(Icons.Filled.Person, "Switch Profile", "Active: ${ProfileStore.activeProfile.name}") { TabSignals.activeOverlay = "profile" }
             SettingsRow(Icons.Filled.Lock, "DNS over HTTPS (ISP Bypass)", "Active: ${CloudStreamNetwork.DNS_NAMES[curDns]}") {
                 AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle("DNS over HTTPS (Speed & ISP Bypass)")
+                    .setTitle("DNS over HTTPS")
                     .setSingleChoiceItems(CloudStreamNetwork.DNS_NAMES.toTypedArray(), curDns) { d, idx ->
                         CloudStreamNetwork.setDnsProvider(act, idx)
                         Toast.makeText(act, "DNS set to ${CloudStreamNetwork.DNS_NAMES[idx]}", Toast.LENGTH_SHORT).show()
@@ -171,12 +184,11 @@ internal fun ProfileSettingsSheet(act: FragmentActivity, onClose: () -> Unit) {
                 Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(22.dp))
                 Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                     Text("GitHub jsDelivr Proxy", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Faster repo downloads when GitHub is slow", color = Color(0xFF9A9AA8), fontSize = 12.sp)
+                    Text("Speeds up GitHub repo downloads", color = Color(0xFF9A9AA8), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Switch(curJsDelivr, { CloudStreamNetwork.setJsDelivrProxy(act, it) }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Color(0xFFE50914)))
             }
-            SettingsRow(Icons.Filled.Person, "Switch Profile", "Current: ${ProfileStore.activeProfile.name}") { TabSignals.activeOverlay = "profile" }
-            SettingsRow(Icons.Filled.Delete, "Clear Cache & History", "Clear network cache & Continue Watching") {
+            SettingsRow(Icons.Filled.Delete, "Clear Cache & History", "Reset network cache & watch history") {
                 CloudStreamNetwork.clearHttpCache(act)
                 WatchHistoryStore.getContinueWatching(act).forEach { WatchHistoryStore.removeContinueWatching(act, it.mediaId) }
                 TabSignals.myNetflixTick++; Toast.makeText(act, "Cache & history cleared", Toast.LENGTH_SHORT).show(); onClose()
@@ -196,8 +208,8 @@ private fun SettingsRow(icon: ImageVector, title: String, sub: String, onClick: 
     ) {
         Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text(sub, color = Color(0xFF9A9AA8), fontSize = 12.sp)
+            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, color = Color(0xFF9A9AA8), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Icon(Icons.Filled.KeyboardArrowRight, null, tint = Color(0xFF8E8E9A), modifier = Modifier.size(20.dp))
     }
