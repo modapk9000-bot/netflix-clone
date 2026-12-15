@@ -4,16 +4,22 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.Fragment
 import com.netflixclone.R
 import com.netflixclone.databinding.ActivityBottomNavBinding
 
+object TabSignals {
+    var newHotTick by mutableStateOf(0)
+    var myNetflixTick by mutableStateOf(0)
+}
+
 class BottomNavActivity : BaseActivity() {
     private lateinit var binding: ActivityBottomNavBinding
-
-    // Flags to know whether bottom tab fragments are displayed at least once
     private val fragmentFirstDisplay = mutableListOf(false, false, false)
 
     private val feedFragment = FeedFragment()
@@ -34,6 +40,10 @@ class BottomNavActivity : BaseActivity() {
     }
 
     private fun setupUI() {
+        binding.bottomNavView.menu.findItem(R.id.home)?.title = "Home"
+        binding.bottomNavView.menu.findItem(R.id.coming_soon)?.title = "New & Hot"
+        binding.bottomNavView.menu.findItem(R.id.downloads)?.title = "My Netflix"
+
         fragmentManager.beginTransaction().apply {
             add(R.id.container, downloadsFragment, "downloads").hide(downloadsFragment)
             add(R.id.container, comingSoonFragment, "coming_soon").hide(comingSoonFragment)
@@ -43,8 +53,7 @@ class BottomNavActivity : BaseActivity() {
         binding.bottomNavView.setOnItemSelectedListener { item ->
             when (item.itemId) {
                 R.id.home -> {
-                    fragmentManager.beginTransaction().hide(activeFragment)
-                        .show(feedFragment).commit()
+                    fragmentManager.beginTransaction().hide(activeFragment).show(feedFragment).commit()
                     activeFragment = feedFragment
                     true
                 }
@@ -53,8 +62,8 @@ class BottomNavActivity : BaseActivity() {
                         fragmentFirstDisplay[1] = true
                         comingSoonFragment.onFirstDisplay()
                     }
-                    fragmentManager.beginTransaction().hide(activeFragment)
-                        .show(comingSoonFragment).commit()
+                    TabSignals.newHotTick++
+                    fragmentManager.beginTransaction().hide(activeFragment).show(comingSoonFragment).commit()
                     activeFragment = comingSoonFragment
                     true
                 }
@@ -63,8 +72,8 @@ class BottomNavActivity : BaseActivity() {
                         fragmentFirstDisplay[2] = true
                         downloadsFragment.onFirstDisplay()
                     }
-                    fragmentManager.beginTransaction().hide(activeFragment)
-                        .show(downloadsFragment).commit()
+                    TabSignals.myNetflixTick++
+                    fragmentManager.beginTransaction().hide(activeFragment).show(downloadsFragment).commit()
                     activeFragment = downloadsFragment
                     true
                 }
@@ -75,7 +84,6 @@ class BottomNavActivity : BaseActivity() {
 
     private fun setupTvRemoteNavigation() {
         binding.bottomNavView.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-
         binding.bottomNavView.post {
             val menuView = binding.bottomNavView.getChildAt(0) as? ViewGroup ?: return@post
             for (i in 0 until menuView.childCount) {
@@ -94,9 +102,7 @@ class BottomNavActivity : BaseActivity() {
                 focused != null &&
                 isDescendantOf(focused, binding.bottomNavView)
             ) {
-                if (binding.container.requestFocus(View.FOCUS_UP)) {
-                    return true
-                }
+                if (binding.container.requestFocus(View.FOCUS_UP)) return true
             }
         }
         return super.dispatchKeyEvent(event)
@@ -111,11 +117,7 @@ class BottomNavActivity : BaseActivity() {
         return false
     }
 
-    override fun onAttachFragment(fragment: Fragment) {
-        if (fragment is FeedFragment) {
-            // Kept for existing fragment lifecycle compatibility
-        }
-    }
+    override fun onAttachFragment(fragment: Fragment) {}
 
     fun onFeedFragmentViewCreated() {
         if (!fragmentFirstDisplay[0]) {
