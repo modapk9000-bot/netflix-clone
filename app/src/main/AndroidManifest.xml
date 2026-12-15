@@ -66,6 +66,8 @@
         <activity
             android:name=".plugins.PluginsActivity"
             android:configChanges="uiMode|orientation|screenSize"
+            android:windowSoftInputMode="adjustResize"
             android:exported="false" />
     </application>
 </manifest>
+
