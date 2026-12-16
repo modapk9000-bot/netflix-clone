@@ -43,6 +43,7 @@ class PluginsActivity : AppCompatActivity() {
     private lateinit var pm: PluginManager
     private var openedRepo by mutableStateOf<SavedRepo?>(null)
     private var repoItems by mutableStateOf<List<RepoPluginItem>>(emptyList())
+    private var showInstalled by mutableStateOf(false)
     private var showProviderTest by mutableStateOf(false)
     private var showSourceSheet by mutableStateOf(false)
     private var showAddModal by mutableStateOf(false)
@@ -74,7 +75,7 @@ class PluginsActivity : AppCompatActivity() {
         val installed = remember(ver) { pm.getInstalledPlugins() }
         val repos = remember(ver) { pm.getSavedRepos() }
         val activeSource = remember(ver) { pm.getSelectedProviderName() }
-        var query by remember(openedRepo, showProviderTest) { mutableStateOf("") }
+        var query by remember(openedRepo, showInstalled, showProviderTest) { mutableStateOf("") }
         var selCat by remember(openedRepo) { mutableStateOf("All") }
         val repoListState = rememberLazyListState()
         val fabExpanded by remember { derivedStateOf { repoListState.firstVisibleItemIndex == 0 && repoListState.firstVisibleItemScrollOffset < 24 } }
@@ -87,13 +88,14 @@ class PluginsActivity : AppCompatActivity() {
                 showDeleteAllModal -> showDeleteAllModal = false
                 showLangModal -> showLangModal = false
                 showProviderTest -> showProviderTest = false
+                showInstalled -> showInstalled = false
                 openedRepo != null -> { openedRepo = null; repoItems = emptyList(); selectedLang = null }
                 query.isNotEmpty() -> query = ""
                 else -> finish()
             }
         }
 
-        BackHandler(enabled = showSourceSheet || showAddModal || showDeleteAllModal || showLangModal || showProviderTest || openedRepo != null || query.isNotEmpty()) {
+        BackHandler(enabled = showSourceSheet || showAddModal || showDeleteAllModal || showLangModal || showProviderTest || showInstalled || openedRepo != null || query.isNotEmpty()) {
             navigateBack()
         }
 
@@ -118,8 +120,12 @@ class PluginsActivity : AppCompatActivity() {
         Box(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
             Column(Modifier.fillMaxSize()) {
                 ExtensionsTopBar(
-                    title = openedRepo?.name ?: "Extensions",
-                    padX = padX, isRepoDetail = openedRepo != null, langActive = selectedLang != null,
+                    title = when {
+                        openedRepo != null -> openedRepo!!.name
+                        showInstalled -> "Installed plugins"
+                        else -> "Extensions"
+                    },
+                    padX = padX, isRepoDetail = openedRepo != null, hideMenu = showInstalled, langActive = selectedLang != null,
                     onBack = ::navigateBack,
                     onOpenLangFilter = { showLangModal = true },
                     onDownloadAll = {
@@ -128,6 +134,7 @@ class PluginsActivity : AppCompatActivity() {
                         else installBatch(pending)
                     },
                     onDeleteAllRepoPlugins = { showDeleteAllModal = true },
+                    onOpenInstalled = { showInstalled = true },
                     onOpenProviderTest = { showProviderTest = true },
                     onUpdateManual = ::runManualUpdate
                 )
@@ -178,6 +185,32 @@ class PluginsActivity : AppCompatActivity() {
                                 }
                             }
                         }
+                        showInstalled -> {
+                            val shown = remember(installed, q) {
+                                if (q.isEmpty()) installed else installed.filter { it.name.lowercase().contains(q) || it.mainUrl.lowercase().contains(q) }
+                            }
+                            if (shown.isEmpty()) {
+                                Box(Modifier.fillMaxSize().padding(28.dp), Alignment.Center) {
+                                    Text("No installed plugins yet.", color = Color(0xFF8E8E98), fontSize = 14.sp)
+                                }
+                            } else {
+                                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = padX, vertical = 4.dp)) {
+                                    items(shown, key = { it.id }) { p ->
+                                        val active = p.enabled && !p.isUtility && p.name.equals(activeSource, true)
+                                        InstalledPluginRow(
+                                            plugin = p, isActive = active,
+                                            onSelect = {
+                                                if (!p.enabled) pm.setPluginEnabled(p.id, true)
+                                                pm.setSelectedProviderName(p.name)
+                                                statusBanner = "Home source switched to ${p.name}"
+                                            },
+                                            onToggle = { en -> pm.setPluginEnabled(p.id, en) },
+                                            onDelete = { pm.removePlugin(p.id); toast("Removed ${p.name}") }
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         repos.isEmpty() -> {
                             Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                                 Text("Add a repository to discover and install extensions.", color = Color(0xFF9E9EA8), fontSize = 14.5.sp, textAlign = TextAlign.Center)
@@ -194,8 +227,7 @@ class PluginsActivity : AppCompatActivity() {
                         }
                     }
 
-                    // Bottom-Right Floating Stack: Switch Source directly above + Add repository
-                    if (openedRepo == null) {
+                    if (openedRepo == null && !showInstalled) {
                         Column(
                             Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 14.dp),
                             horizontalAlignment = Alignment.End,
@@ -310,38 +342,4 @@ class PluginsActivity : AppCompatActivity() {
                 loadingMsg = "Installing ${item.name} (${idx + 1}/${items.size})..."
                 if (pm.installSinglePluginFromUrl(item.url).isSuccess) ok++
             }
-            loadingMsg = null; statusBanner = "Installed $ok of ${items.size} plugins"
-        }
-    }
-
-    private fun installItem(item: RepoPluginItem) {
-        loadingMsg = "Installing ${item.name}..."
-        lifecycleScope.launch {
-            val before = pm.getSavedRepos().size
-            val res = pm.installSinglePluginFromUrl(item.url)
-            if (res.isSuccess && res.getOrNull()?.all { it.isUtility } == true) {
-                delay(1800L)
-            }
-            loadingMsg = null
-            res.onSuccess { l ->
-                val added = pm.getSavedRepos().size - before
-                val err = PluginRepository.lastPluginError
-                when {
-                    added > 0 -> statusBanner = "Installed ${item.name} • Added $added repositories"
-                    !err.isNullOrBlank() && l.all { it.isUtility } -> Toast.makeText(this@PluginsActivity, "${item.name}: ${err.take(180)}", Toast.LENGTH_LONG).show()
-                    else -> statusBanner = "Installed ${l.joinToString { it.name }}"
-                }
-            }.onFailure { Toast.makeText(this@PluginsActivity, "${item.name}: ${it.message}", Toast.LENGTH_LONG).show() }
-        }
-    }
-
-    private fun runManualUpdate() {
-        loadingMsg = "Checking plugin updates..."
-        lifecycleScope.launch {
-            val (updated, checked) = pm.updateAllInstalledPlugins()
-            loadingMsg = null
-            statusBanner = if (updated > 0) "Updated $updated plugins" else "All $checked plugins are up to date"
-        }
-    }
-}
-
+            loadingMs
