@@ -30,7 +30,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
@@ -180,7 +180,7 @@ private fun FloatingNetflixNavBar(selected: Int, onSelect: (Int) -> Unit) {
             NavPillItem("Search", selected == 2, { onSelect(2) }) { active -> Icon(Icons.Filled.Search, "Search", tint = if (active) Color.White else Color(0xFF8E8E9A), modifier = Modifier.size(22.dp)) }
             NavPillItem("My Netflix", selected == 3, { onSelect(3) }) { active ->
                 Box(Modifier.onGloballyPositioned { coords ->
-                    val pos = coords.positionInRoot()
+                    val pos = coords.positionInWindow()
                     val w = coords.size.width.toFloat(); val h = coords.size.height.toFloat()
                     if (w > 0f && h > 0f) {
                         TabSignals.myNetflixTargetCenter = Offset(pos.x + w / 2f, pos.y + h / 2f)
