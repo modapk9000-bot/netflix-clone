@@ -33,14 +33,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.netflixclone.screens.NetflixDownloadIcon
+import java.io.File
 
 internal val EXT_CATEGORIES = listOf("All", "Movies", "Shows", "Anime", "Asian Drama", "Others")
 
 @Composable
 internal fun ExtensionsTopBar(
-    title: String, padX: Dp, isRepoDetail: Boolean, langActive: Boolean,
+    title: String, padX: Dp, isRepoDetail: Boolean, hideMenu: Boolean, langActive: Boolean,
     onBack: () -> Unit, onOpenLangFilter: () -> Unit, onDownloadAll: () -> Unit,
-    onDeleteAllRepoPlugins: () -> Unit, onOpenProviderTest: () -> Unit, onUpdateManual: () -> Unit
+    onDeleteAllRepoPlugins: () -> Unit, onOpenInstalled: () -> Unit,
+    onOpenProviderTest: () -> Unit, onUpdateManual: () -> Unit
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = padX), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -54,10 +56,13 @@ internal fun ExtensionsTopBar(
                 ExtIconBtn(onDownloadAll) { NetflixDownloadIcon(Modifier.size(20.dp)) }
                 ExtIconBtn(onDeleteAllRepoPlugins) { Icon(Icons.Outlined.Delete, "Delete all", tint = Color.White, modifier = Modifier.size(21.dp)) }
             }
-        } else {
+        } else if (!hideMenu) {
             Box {
                 ExtIconBtn({ menu = true }) { Icon(Icons.Filled.MoreVert, "Menu", tint = Color.White, modifier = Modifier.size(22.dp)) }
                 DropdownMenu(menu, { menu = false }, modifier = Modifier.background(Color(0xFF1A1A1F))) {
+                    DropdownMenuItem(onClick = { menu = false; onOpenInstalled() }) {
+                        Text("Installed plugins", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                    }
                     DropdownMenuItem(onClick = { menu = false; onOpenProviderTest() }) {
                         Text("Provider test", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
                     }
@@ -197,6 +202,53 @@ internal fun RepoPluginCard(
 }
 
 @Composable
+internal fun InstalledPluginRow(
+    plugin: InstalledPlugin, isActive: Boolean,
+    onSelect: () -> Unit, onToggle: (Boolean) -> Unit, onDelete: () -> Unit
+) {
+    var f by remember { mutableStateOf(false) }
+    val sizeKb = remember(plugin.filePath) { runCatching { (File(plugin.filePath).length() / 1024L).coerceAtLeast(1L) }.getOrDefault(0L) }
+    val meta = remember(plugin, isActive, sizeKb) {
+        buildList {
+            add("v${plugin.version}")
+            if (sizeKb > 0L) add("$sizeKb kB")
+            if (plugin.isUtility) add("Utility")
+            else if (isActive) add("Active source")
+            else if (!plugin.enabled) add("Disabled")
+        }.joinToString("  •  ")
+    }
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                .background(if (f) Color(0x1EFFFFFF) else Color.Transparent)
+                .border(if (f) 1.5.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
+                .onFocusChanged { f = it.isFocused }.clickable(enabled = !plugin.isUtility, onClick = onSelect)
+                .padding(vertical = 11.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(42.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF1A1A20)), Alignment.Center) {
+                Icon(if (plugin.isUtility) Icons.Filled.Build else Icons.Filled.PlayArrow, null, tint = if (isActive) Color(0xFFE50914) else Color(0xFFC8C8D4), modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f).padding(end = 6.dp)) {
+                Text(plugin.name, color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(meta, color = if (isActive) Color(0xFF46D369) else Color(0xFF9E9EA8), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                if (plugin.mainUrl.isNotBlank()) Text(plugin.mainUrl, color = Color(0xFF7C7C88), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            }
+            if (!plugin.isUtility) {
+                Switch(
+                    checked = plugin.enabled,
+                    onCheckedChange = onToggle,
+                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Color(0xFFE50914), uncheckedThumbColor = Color(0xFF9E9EA8), uncheckedTrackColor = Color(0xFF2E2E36))
+                )
+            }
+            ExtIconBtn(onDelete) { Icon(Icons.Outlined.Delete, "Remove", tint = Color(0xFFA8A8B4), modifier = Modifier.size(20.dp)) }
+        }
+        Divider(color = Color(0x16FFFFFF), thickness = 0.5.dp)
+    }
+}
+
+@Composable
 internal fun ExtensionsStatsBar(padX: Dp, dlCount: Int, disCount: Int, notDlCount: Int) {
     Column(Modifier.fillMaxWidth().background(Color.Black)) {
         Divider(color = Color(0x1EFFFFFF), thickness = 0.5.dp)
@@ -237,3 +289,4 @@ private fun GlobeIcon(tint: Color) {
         drawLine(tint, Offset(center.x - r, center.y), Offset(center.x + r, center.y), sw)
     }
 }
+
