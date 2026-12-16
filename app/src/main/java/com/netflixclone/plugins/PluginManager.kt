@@ -13,6 +13,9 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONObject
@@ -28,7 +31,8 @@ data class InstalledPlugin(
 
 data class RepoPluginItem(
     val name: String, val description: String, val url: String, val version: Int = 1, val status: Int = 1,
-    val iconUrl: String? = null, val language: String? = null, val fileSize: Long = 0L, val tvTypes: List<String> = emptyList()
+    val iconUrl: String? = null, val language: String? = null, val fileSize: Long = 0L,
+    val tvTypes: List<String> = emptyList(), val authors: List<String> = emptyList(), val repositoryUrl: String? = null
 )
 
 data class SavedRepo(
@@ -229,6 +233,14 @@ class PluginManager private constructor(context: Context) {
                 getSavedRepos().firstOrNull { it.url.equals(rawInput, true) }?.let { old -> saveRepo(old.copy(loadError = e.message ?: "Could not load")) }
             }
             Result.failure(e)
+        }
+    }
+
+    suspend fun syncMissingRepoCounts() = withContext(Dispatchers.IO) {
+        val pending = getSavedRepos().filter { it.totalPlugins <= 0 && it.loadError.isNullOrBlank() && getCachedRepoItems(it.url).isEmpty() }
+        if (pending.isEmpty()) return@withContext
+        pending.chunked(4).forEach { batch ->
+            supervisorScope { batch.map { r -> async { runCatching { fetchRepoPlugins(r.url) } } }.awaitAll() }
         }
     }
 
