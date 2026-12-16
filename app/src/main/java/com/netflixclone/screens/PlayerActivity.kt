@@ -129,6 +129,8 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onStart() { super.onStart(); initializePlayer() }
+    override fun onPause() { exoPlayer?.let { saveProgress(it, false) }; super.onPause() }
+    override fun finish() { exoPlayer?.let { saveProgress(it, false) }; super.finish() }
     override fun onStop() { super.onStop(); releasePlayer() }
 
     override fun onDestroy() {
@@ -170,7 +172,15 @@ class PlayerActivity : AppCompatActivity() {
                 binding.loadingSpinner.visibility = if (st == Player.STATE_BUFFERING || switching) View.VISIBLE else View.GONE
                 if (st == Player.STATE_ENDED) { saveProgress(player, true); proControls.onPlaybackEnded() }
             }
-            override fun onIsPlayingChanged(playing: Boolean) { if (!playing && player.playbackState == Player.STATE_READY) saveProgress(player, false) }
+            override fun onIsPlayingChanged(playing: Boolean) {
+                if (!playing && player.playbackState == Player.STATE_READY) saveProgress(player, false)
+                if (playing) proControls.refreshQualityLabel()
+            }
+            override fun onTracksChanged(tracks: Tracks) { proControls.refreshQualityLabel() }
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                proControls.refreshQualityLabel()
+                if (isOffline && videoSize.height > 0 && mediaId != 0) DownloadStore.updateQualityLabel(this@PlayerActivity, mediaId, epLabel, videoSize.height)
+            }
             override fun onPlayerError(err: PlaybackException) {
                 val cErr = err.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED || err.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
                 if (!isOffline && !hls && !triedHls && cErr) { triedHls = true; player.setMediaItem(buildMediaItem(url, true)); player.prepare(); player.play(); return }
