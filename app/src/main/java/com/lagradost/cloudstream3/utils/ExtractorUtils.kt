@@ -3,10 +3,12 @@
 package com.lagradost.cloudstream3.utils
 
 import com.fasterxml.jackson.databind.DeserializationFeature
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import com.fasterxml.jackson.databind.json.JsonMapper
+import com.fasterxml.jackson.module.kotlin.KotlinModule
 import com.fasterxml.jackson.module.kotlin.readValue
 import com.lagradost.cloudstream3.SubtitleFile
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.reflect.KClass
 
 class Event<T> {
     private val observers = CopyOnWriteArrayList<(T) -> Unit>()
@@ -196,10 +198,12 @@ suspend fun loadExtractor(
 }
 
 object AppUtils {
-    val mapper = jacksonObjectMapper().configure(
-        DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
-        false
-    )
+    val mapper: JsonMapper = JsonMapper.builder()
+        .addModule(KotlinModule.Builder().build())
+        .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
+        .build()
+
+    fun <T : Any> parseJson(value: String, kClass: KClass<T>): T = mapper.readValue(value, kClass.java)
 
     inline fun <reified T> parseJson(value: String): T = mapper.readValue(value)
 
@@ -212,5 +216,8 @@ object AppUtils {
         }
     }
 
-    fun toJson(obj: Any): String = mapper.writeValueAsString(obj)
+    fun toJson(obj: Any): String = if (obj is String) obj else mapper.writeValueAsString(obj)
+
+    fun toJsonLiteral(obj: Any): String = mapper.writeValueAsString(obj)
 }
+
