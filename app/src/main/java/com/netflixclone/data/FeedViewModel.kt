@@ -10,7 +10,6 @@ import com.netflixclone.data_models.*
 import com.netflixclone.plugins.PluginRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.*
-import java.util.*
 import javax.inject.Inject
 
 sealed class FeedItem {
@@ -26,7 +25,7 @@ sealed class FeedItem {
 class FeedViewModel @Inject constructor() : ViewModel() {
     var feedItemsSourceFactory: FeedItemsSourceFactory? = null
 
-    var feedList = mutableStateOf(Resource(data = buildDemoFeed()))
+    var feedList = mutableStateOf(Resource<List<FeedItem>>(data = emptyList()))
         private set
 
     var isLoadingPluginFeed = mutableStateOf(false)
@@ -35,12 +34,16 @@ class FeedViewModel @Inject constructor() : ViewModel() {
     var pluginErrorMessage = mutableStateOf<String?>(null)
         private set
 
+    var hasCompletedFirstFetch = mutableStateOf(false)
+        private set
+
     private var fetchJob: Job? = null
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         viewModelScope.launch(Dispatchers.Main) {
             isLoadingPluginFeed.value = false
-            pluginErrorMessage.value = "${throwable.javaClass.name}: ${throwable.message}"
+            hasCompletedFirstFetch.value = true
+            pluginErrorMessage.value = "${(throwable.cause ?: throwable).javaClass.simpleName}: ${(throwable.cause ?: throwable).message}"
         }
     }
 
@@ -49,136 +52,41 @@ class FeedViewModel @Inject constructor() : ViewModel() {
         return LivePagedListBuilder(feedItemsSourceFactory!!, getPagedListConfig()).build()
     }
 
-    private fun getPagedListConfig(): PagedList.Config {
-        return PagedList.Config.Builder()
-            .setEnablePlaceholders(false)
-            .setInitialLoadSizeHint(5)
-            .setPageSize(10)
-            .build()
-    }
+    private fun getPagedListConfig(): PagedList.Config =
+        PagedList.Config.Builder().setEnablePlaceholders(false).setInitialLoadSizeHint(5).setPageSize(10).build()
 
-    private fun buildDemoFeed(): List<FeedItem> {
-        return listOf(
-            FeedItem.Header(DemoData.heroMedia),
-            FeedItem.HorizontalList("Popular Movies", DemoData.movies.map { it.toMediaMovie() }),
-            FeedItem.HorizontalList("Only on Nightflix", DemoData.tvShows.map { it.toMediaTvShow() }, true),
-            FeedItem.HorizontalList("Blockbuster Action", DemoData.actionMovies.map { it.toMediaMovie() }, false),
-            FeedItem.HorizontalList("Popular TV Shows", DemoData.tvShows.map { it.toMediaTvShow() }, false),
-            FeedItem.HorizontalList("Top Trending", DemoData.trendingMedia, true),
-        )
-    }
-
-    fun fetchData(selectedProviderName: String? = null) {
+    fun fetchData(selectedProviderName: String? = null, forceRefresh: Boolean = false) {
         fetchJob?.cancel()
         fetchJob = viewModelScope.launch(Dispatchers.IO + exceptionHandler) {
             withContext(Dispatchers.Main) {
                 isLoadingPluginFeed.value = true
+                pluginErrorMessage.value = null
             }
 
             val pluginRows = try {
-                PluginRepository.fetchHomeRows(selectedProviderName = selectedProviderName)
+                PluginRepository.fetchHomeRows(
+                    selectedProviderName = selectedProviderName,
+                    forceRefresh = forceRefresh
+                )
             } catch (t: Throwable) {
-                PluginRepository.lastPluginError = "${t.javaClass.name}: ${t.message}"
+                val root = t.cause ?: t
+                PluginRepository.lastPluginError = "${root.javaClass.simpleName}: ${root.message}"
                 emptyList()
             }
 
             val err = PluginRepository.lastPluginError
-            if (pluginRows.isNotEmpty()) {
-                withContext(Dispatchers.Main) {
-                    isLoadingPluginFeed.value = false
-                    pluginErrorMessage.value = err
-                    feedList.value = Resource(data = pluginRows)
-                }
-                return@launch
-            }
-
-            val trendingFirstDeferred = async { fetchTrendingFirst() }
-            val popularMoviesDeferred = async { fetchPopularMovies() }
-            val nightflixTvShowsDeferred = async { discoverNightflixTvShows() }
-            val actionMoviesDeferred = async { discoverActionMovies() }
-            val popularTvShowsDeferred = async { fetchPopularTvShows() }
-            val trendingDeferred = async { fetchTrending() }
-
-            val trendingFirst = trendingFirstDeferred.await() ?: DemoData.heroMedia
-            val popularMovies = popularMoviesDeferred.await().orEmpty().ifEmpty { DemoData.movies }
-            val nightflixTvShows = nightflixTvShowsDeferred.await().orEmpty().ifEmpty { DemoData.tvShows }
-            val actionMovies = actionMoviesDeferred.await().orEmpty().ifEmpty { DemoData.actionMovies }
-            val popularTvShows = popularTvShowsDeferred.await().orEmpty().ifEmpty { DemoData.tvShows }
-            val trending = trendingDeferred.await().orEmpty().ifEmpty { DemoData.trendingMedia }
-
-            val results = listOf(
-                FeedItem.Header(trendingFirst),
-                FeedItem.HorizontalList("Popular Movies", popularMovies.map { it.toMediaMovie() }),
-                FeedItem.HorizontalList("Only on Nightflix", nightflixTvShows.map { it.toMediaTvShow() }, true),
-                FeedItem.HorizontalList("Blockbuster Action", actionMovies.map { it.toMediaMovie() }, false),
-                FeedItem.HorizontalList("Popular TV Shows", popularTvShows.map { it.toMediaTvShow() }, false),
-                FeedItem.HorizontalList("Top Trending", trending, true),
-            )
-
             withContext(Dispatchers.Main) {
                 isLoadingPluginFeed.value = false
-                pluginErrorMessage.value = err
-                feedList.value = Resource(data = results)
-            }
-        }
-    }
-
-    private suspend fun fetchTrendingFirst(): Media? = try {
-        val response = MediaRepository.fetchTrending("day")
-        val filteredResults = response.results.filter { it.mediaType != MediaType.PERSON }
-        if (filteredResults.isNotEmpty()) {
-            val dayOfMonth = Calendar.getInstance().get(Calendar.DAY_OF_MONTH)
-            filteredResults.getOrNull(dayOfMonth % filteredResults.count())
-        } else null
-    } catch (_: Exception) {
-        null
-    }
-
-    private suspend fun fetchPopularMovies(): List<Movie>? = try {
-        MediaRepository.fetchPopularMovies(1).results
-    } catch (_: Exception) {
-        null
-    }
-
-    private suspend fun fetchPopularTvShows(): List<TvShow>? = try {
-        MediaRepository.fetchPopularTvShows(1).results
-    } catch (_: Exception) {
-        null
-    }
-
-    private suspend fun discoverNightflixTvShows(): List<TvShow>? = try {
-        MediaRepository.discoverTvShows(
-            voteCountGreater = 5000,
-            withWatchProviders = 8,
-            watchRegion = "IN"
-        ).results
-    } catch (_: Exception) {
-        null
-    }
-
-    private suspend fun discoverActionMovies(): List<Movie>? = try {
-        MediaRepository.discoverMovies(
-            withGenres = "28",
-            sortBy = "vote_average.desc",
-            voteCountGreater = 1000,
-        ).results
-    } catch (_: Exception) {
-        null
-    }
-
-    private suspend fun fetchTrending(): List<Media>? = try {
-        val response = MediaRepository.fetchTrending(timeWindow = "week")
-        val filteredResults = response.results.filter { it.mediaType != MediaType.PERSON }
-        withContext(Dispatchers.Default) {
-            filteredResults.sortedByDescending {
-                when (it) {
-                    is Media.Movie -> it.voteAverage
-                    is Media.Tv -> it.voteAverage
-                    else -> null
+                hasCompletedFirstFetch.value = true
+                if (pluginRows.isNotEmpty()) {
+                    pluginErrorMessage.value = null
+                    feedList.value = Resource(data = pluginRows)
+                } else {
+                    pluginErrorMessage.value = err ?: "${selectedProviderName ?: "This source"} returned 0 titles."
+                    feedList.value = Resource(data = emptyList())
                 }
             }
         }
-    } catch (_: Exception) {
-        null
     }
 }
+
