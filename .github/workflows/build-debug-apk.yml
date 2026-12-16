@@ -22,6 +22,12 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
+      - name: Install Android SDK 37
+        run: |
+          SDK_MGR=$(command -v sdkmanager || find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}" -name sdkmanager 2>/dev/null | head -n 1)
+          yes | "$SDK_MGR" --licenses > /dev/null 2>&1 || true
+          "$SDK_MGR" "platforms;android-37" || "$SDK_MGR" --channel=3 "platforms;android-37"
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
