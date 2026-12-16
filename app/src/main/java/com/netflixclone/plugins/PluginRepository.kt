@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.netflixclone.data.FeedItem
 import com.netflixclone.data_models.Media
 import kotlinx.coroutines.*
@@ -110,7 +111,7 @@ object PluginRepository {
     private fun ctxOrNull(fb: Context? = null): Context? { if (fb != null && appCtx == null) appCtx = fb.applicationContext; return appCtx }
 
     private suspend fun loadPage(api: MainAPI, p: MainPageData): List<FeedItem.HorizontalList> {
-        val res = withTimeoutOrNull(12_000L) { api.getMainPage(1, MainPageRequest(p.name, p.data, p.horizontalImages)) } ?: return emptyList()
+        val res = withTimeoutOrNull(14_000L) { api.getMainPage(1, MainPageRequest(p.name, p.data, p.horizontalImages)) } ?: return emptyList()
         return res.items.mapNotNull { hl -> val m = hl.list.mapNotNull { mapItem(api, it) }.distinctBy(::idOf); if (m.isNotEmpty()) FeedItem.HorizontalList(hl.name.ifBlank { p.name.ifBlank { api.name } }, m, hl.isHorizontalImages) else null }
     }
 
@@ -190,7 +191,7 @@ object PluginRepository {
     }
 
     private fun buildRes(api: MainAPI, item: PluginMediaItem, l: LoadResponse): ResolvedPluginContent {
-        val rate = l.score?.toFloat(10)?.takeIf { it > 0f }?.let { String.format("%.1f", it) } ?: l.rating?.takeIf { it > 0 }?.let { String.format("%.1f", if (it > 100) it / 1000.0 else it.toDouble()) }
+        val rate = l.score?.toFloat(10)?.takeIf { it > 0f }?.let { String.format("%.1f", it) }
         val p = api.fixUrlNull(l.posterUrl) ?: item.posterUrl; val bg = toBackdropUrl(api.fixUrlNull(l.backgroundPosterUrl) ?: p)
         val cast = l.actors.orEmpty().map { it.actor.name }.filter { it.isNotBlank() }.distinct()
         val recs = l.recommendations.orEmpty().mapNotNull { mapItem(api, it) }.distinctBy(::idOf)
@@ -205,9 +206,11 @@ object PluginRepository {
             val item = mediaCache[mediaId] ?: return@withContext Result.failure(IllegalStateException("Not found"))
             val api = findApi(context, item.apiName) ?: return@withContext Result.failure(IllegalStateException("${item.apiName} disabled"))
             val links = mutableListOf<ExtractorLink>(); val subs = mutableListOf<SubtitleFile>()
-            withTimeoutOrNull(18_000L) { api.loadLinks(dataUrl, false, { s -> synchronized(subs) { subs.add(s) } }, { l -> synchronized(links) { links.add(l) } }) }
+            withTimeoutOrNull(20_000L) { api.loadLinks(dataUrl, false, { s -> synchronized(subs) { subs.add(s) } }, { l -> synchronized(links) { links.add(l) } }) }
             lastSubtitles = subs.distinctBy { it.url }
-            if (links.isEmpty() && (dataUrl.contains(".m3u8", true) || dataUrl.contains(".mp4", true))) links.add(ExtractorLink(api.name, "Direct", dataUrl, isM3u8 = dataUrl.contains(".m3u8", true)))
+            if (links.isEmpty() && (dataUrl.contains(".m3u8", true) || dataUrl.contains(".mp4", true))) {
+                links.add(newExtractorLink(api.name, "Direct", dataUrl, if (dataUrl.contains(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO))
+            }
             val ok = links.filter { it.url.startsWith("http", true) && it.type != ExtractorLinkType.TORRENT && it.type != ExtractorLinkType.MAGNET && !it.url.endsWith(".torrent", true) }.distinctBy { it.url }.sortedByDescending { it.quality }
             if (ok.isEmpty()) return@withContext Result.failure(IllegalStateException("No stream"))
             val f = ok.first(); lastStreamHeaders = buildMap { putAll(f.headers); if (f.referer.isNotBlank() && !containsKey("Referer")) put("Referer", f.referer) }
@@ -227,4 +230,3 @@ object PluginRepository {
         return toMedia(PluginMediaItem(id, t, item.url, api.name, p, type, yr).also { mediaCache[id] = it })
     }
 }
-
