@@ -6,9 +6,6 @@ import com.lagradost.cloudstream3.ui.settings.extensions.REPOSITORIES_KEY
 import com.lagradost.cloudstream3.ui.settings.extensions.RepositoryData
 import com.netflixclone.plugins.PluginManager
 import com.netflixclone.plugins.SavedRepo
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 
 open class CloudStreamApp {
     companion object {
@@ -109,13 +106,5 @@ object APIHolder {
         if (apiName.isNullOrBlank()) return null
         return allProviders.find { it.name.equals(apiName, ignoreCase = true) }
     }
-}
-
-suspend fun <A, B> Iterable<A>.amap(f: suspend (A) -> B): List<B> = coroutineScope {
-    map { async { f(it) } }.awaitAll()
-}
-
-suspend fun argamap(vararg funcs: suspend () -> Unit) = coroutineScope {
-    funcs.map { async { it() } }.awaitAll()
 }
 
