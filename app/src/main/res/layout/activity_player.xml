@@ -23,7 +23,8 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="20dp"
-        android:paddingVertical="14dp">
+        android:paddingVertical="14dp"
+        android:visibility="gone">
 
         <ImageButton
             android:id="@+id/back_button"
