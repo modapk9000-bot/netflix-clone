@@ -59,9 +59,12 @@
             android:exported="false" />
         <activity
             android:name=".screens.PlayerActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
             android:exported="false"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
             android:screenOrientation="sensorLandscape"
+            android:supportsPictureInPicture="true"
             android:theme="@style/AppTheme" />
         <activity
             android:name=".plugins.PluginsActivity"
@@ -70,4 +73,3 @@
             android:exported="false" />
     </application>
 </manifest>
-
