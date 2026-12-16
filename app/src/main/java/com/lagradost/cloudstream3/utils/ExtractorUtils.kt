@@ -7,6 +7,11 @@ import com.fasterxml.jackson.databind.json.JsonMapper
 import com.fasterxml.jackson.module.kotlin.KotlinModule
 import com.fasterxml.jackson.module.kotlin.readValue
 import com.lagradost.cloudstream3.SubtitleFile
+import com.lagradost.cloudstream3.json
+import kotlinx.serialization.InternalSerializationApi
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.serializer
+import kotlinx.serialization.serializerOrNull
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.reflect.KClass
 
@@ -203,21 +208,41 @@ object AppUtils {
         .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
         .build()
 
-    fun <T : Any> parseJson(value: String, kClass: KClass<T>): T = mapper.readValue(value, kClass.java)
+    @OptIn(InternalSerializationApi::class)
+    fun <T : Any> parseJson(value: String, kClass: KClass<T>): T {
+        val ser = kClass.serializerOrNull() ?: json.serializersModule.getContextual(kClass)
+        if (ser != null) {
+            runCatching { return json.decodeFromString(ser, value) }
+        }
+        return mapper.readValue(value, kClass.java)
+    }
 
-    inline fun <reified T> parseJson(value: String): T = mapper.readValue(value)
+    inline fun <reified T> parseJson(value: String): T {
+        val ser = runCatching { serializer<T>() }.getOrNull()
+        if (ser != null) {
+            runCatching { return json.decodeFromString(ser, value) }
+        }
+        return mapper.readValue(value)
+    }
 
     inline fun <reified T> tryParseJson(value: String?): T? {
         if (value.isNullOrBlank()) return null
         return try {
-            mapper.readValue(value)
+            parseJson<T>(value)
         } catch (_: Throwable) {
             null
         }
     }
 
-    fun toJson(obj: Any): String = if (obj is String) obj else mapper.writeValueAsString(obj)
+    fun toJson(obj: Any): String = if (obj is String) obj else toJsonLiteral(obj)
 
-    fun toJsonLiteral(obj: Any): String = mapper.writeValueAsString(obj)
+    @OptIn(InternalSerializationApi::class)
+    fun toJsonLiteral(obj: Any): String {
+        @Suppress("UNCHECKED_CAST")
+        val ser = (obj::class.serializerOrNull() ?: json.serializersModule.getContextual(obj::class)) as? KSerializer<Any>
+        if (ser != null) {
+            runCatching { return json.encodeToString(ser, obj) }
+        }
+        return mapper.writeValueAsString(obj)
+    }
 }
-
