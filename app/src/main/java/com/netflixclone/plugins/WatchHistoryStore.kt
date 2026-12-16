@@ -1,6 +1,11 @@
 package com.netflixclone.plugins
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -34,6 +39,14 @@ object WatchHistoryStore {
     private const val KEY_RATE_PREFIX = "rate_"
     private const val MAX_ITEMS = 30
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    var version by mutableStateOf(0); private set
+
+    private fun bump() {
+        if (Looper.myLooper() == Looper.getMainLooper()) version++
+        else mainHandler.post { version++ }
+    }
+
     private fun prefs(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -49,6 +62,7 @@ object WatchHistoryStore {
         val existed = list.removeAll { it.mediaId == entry.mediaId }
         if (!existed) list.add(0, entry.copy(updatedAt = System.currentTimeMillis()))
         prefs(ctx).edit().putString(KEY_MY_LIST, encodeList(list.take(MAX_ITEMS))).apply()
+        bump()
         return !existed
     }
 
@@ -68,6 +82,7 @@ object WatchHistoryStore {
             liked.add(0, entry.copy(updatedAt = System.currentTimeMillis()))
         }
         p.edit().putString(KEY_LIKED, encodeList(liked.take(MAX_ITEMS))).apply()
+        bump()
         return next
     }
 
@@ -82,7 +97,8 @@ object WatchHistoryStore {
 
     fun removeContinueWatching(ctx: Context, mediaId: Int) {
         val list = getContinueWatching(ctx).filterNot { it.mediaId == mediaId }
-        prefs(ctx).edit().putString(KEY_CONTINUE, encodeList(list)).apply()
+        prefs(ctx).edit().putString(KEY_CONTINUE, encodeList(list)).commit()
+        bump()
     }
 
     fun getResumePosition(ctx: Context, mediaId: Int, episodeLabel: String? = null): Long =
@@ -106,13 +122,13 @@ object WatchHistoryStore {
         val ratio = if (durationMs > 0L) positionMs.toFloat() / durationMs.toFloat() else 0f
 
         if (durationMs > 0L && ratio >= 0.93f) {
-            p.edit().remove(key).apply()
+            p.edit().remove(key).commit()
             removeContinueWatching(ctx, mediaId)
             return
         }
         if (positionMs < 5_000L) return
 
-        p.edit().putLong(key, positionMs).apply()
+        p.edit().putLong(key, positionMs).commit()
 
         val existing = getContinueEntry(ctx, mediaId)
         val cleanTitle = title.substringBefore(" - S").substringBefore(" S").ifBlank { title }
@@ -130,7 +146,8 @@ object WatchHistoryStore {
         )
         val updated = getContinueWatching(ctx).filterNot { it.mediaId == mediaId }.toMutableList()
         updated.add(0, entry)
-        p.edit().putString(KEY_CONTINUE, encodeList(updated.take(20))).apply()
+        p.edit().putString(KEY_CONTINUE, encodeList(updated.take(20))).commit()
+        bump()
     }
 
     fun formatTime(ms: Long): String {
@@ -176,4 +193,3 @@ object WatchHistoryStore {
         }.getOrDefault(emptyList())
     }
 }
-
