@@ -23,7 +23,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -169,7 +169,7 @@ fun WhoIsWatchingOverlay(act: FragmentActivity, targetCenter: Offset? = null, ta
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = bgAlpha)).onGloballyPositioned { c ->
-        rootPos = c.positionInRoot(); if (c.size.width > 0) ovW = c.size.width.toFloat(); if (c.size.height > 0) ovH = c.size.height.toFloat()
+        rootPos = c.positionInWindow(); if (c.size.width > 0) ovW = c.size.width.toFloat(); if (c.size.height > 0) ovH = c.size.height.toFloat()
     }) {
         if (gridAlpha > 0.01f) {
             Column(Modifier.fillMaxSize().graphicsLayer { alpha = gridAlpha; scaleX = gridScale; scaleY = gridScale }.statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -179,7 +179,7 @@ fun WhoIsWatchingOverlay(act: FragmentActivity, targetCenter: Offset? = null, ta
                     items(list, key = { it.id }) { prof ->
                         var f by remember { mutableStateOf(false) }; val hide = animReady && picked?.id == prof.id
                         Column(Modifier.graphicsLayer { val s = if (f) 1.07f else 1f; scaleX = s; scaleY = s; alpha = if (hide) 0f else 1f }.onFocusChanged { f = it.isFocused }.clickable(enabled = picked == null) { ProfileStore.select(act, prof); picked = prof }, horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(Modifier.onGloballyPositioned { posMap[prof.id] = it.positionInRoot() }) { ProfileAvatarBox(prof, avDp, bordered = f) }
+                            Box(Modifier.onGloballyPositioned { posMap[prof.id] = it.positionInWindow() }) { ProfileAvatarBox(prof, avDp, bordered = f) }
                             Spacer(Modifier.height(9.dp)); Text(prof.name, color = Color(0xFFE6E6EE), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -220,7 +220,7 @@ fun ManageProfilesOverlay(act: FragmentActivity, onClose: () -> Unit) {
             items(list, key = { it.id }) { prof ->
                 var f by remember { mutableStateOf(false) }
                 Column(Modifier.graphicsLayer { val s = if (f) 1.07f else 1f; scaleX = s; scaleY = s }.onFocusChanged { f = it.isFocused }.clickable { openDialog(prof) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(contentAlignment = Alignment.Center) { ProfileAvatarBox(prof, avDp, bordered = f); Box(Modifier.matchParentSize().clip(RoundedCornerShape(8.dp)).background(Color(0x88000000)), Alignment.Center) { Icon(Icons.Filled.Edit, "Edit", tint = Color.White, modifier = Modifier.size(28.dp)) } }
+                    Box { ProfileAvatarBox(prof, avDp, bordered = f); Box(Modifier.matchParentSize().clip(RoundedCornerShape(8.dp)).background(Color(0x4D000000))); Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(28.dp).clip(CircleShape).background(Color(0xCC14141C)).border(1.dp, Color(0x66FFFFFF), CircleShape), Alignment.Center) { Icon(Icons.Filled.Edit, "Edit", tint = Color.White, modifier = Modifier.size(15.dp)) } }
                     Spacer(Modifier.height(8.dp)); Text(prof.name, color = Color(0xFFE6E6EE), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
