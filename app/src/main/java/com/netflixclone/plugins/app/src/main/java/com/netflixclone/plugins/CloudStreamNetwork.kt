@@ -142,7 +142,10 @@ object CloudStreamNetwork {
             val icon = o.optString("iconUrl").trim().ifBlank { null }?.replace("%size%", "128")
             val lang = o.optString("language").trim().ifBlank { null }
             val size = o.optLong("fileSize", 0L)
-            return RepoPluginItem(n, o.optString("description", ""), u, o.optInt("version", 1), o.optInt("status", 1), icon, lang, size, types)
+            val authArr = o.optJSONArray("authors")
+            val authors = if (authArr != null) List(authArr.length()) { authArr.optString(it).trim() }.filter { it.isNotBlank() } else emptyList()
+            val repoLink = o.optString("repositoryUrl").trim().ifBlank { null }
+            return RepoPluginItem(n, o.optString("description", ""), u, o.optInt("version", 1), o.optInt("status", 1), icon, lang, size, types, authors, repoLink)
         }
         if (t.startsWith("[")) {
             val arr = JSONArray(t)
@@ -196,4 +199,3 @@ object CloudStreamNetwork {
         DnsOverHttps.Builder().client(client).url(url.toHttpUrl()).bootstrapDnsHosts(ips.map { InetAddress.getByName(it) }).build()
     }.getOrNull()
 }
-
