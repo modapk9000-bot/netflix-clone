@@ -160,7 +160,7 @@ internal fun RepoListCard(repo: SavedRepo, dlCount: Int, totCount: Int, onOpen: 
 @Composable
 internal fun RepoPluginCard(
     item: RepoPluginItem, isDone: Boolean, hasSettings: Boolean,
-    onSettings: () -> Unit, onInstall: () -> Unit, onRemove: () -> Unit
+    onOpenDetails: () -> Unit, onSettings: () -> Unit, onInstall: () -> Unit, onRemove: () -> Unit
 ) {
     var f by remember { mutableStateOf(false) }
     val meta = remember(item, isDone) {
@@ -176,7 +176,7 @@ internal fun RepoPluginCard(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                 .background(if (f) Color(0x1EFFFFFF) else Color.Transparent)
                 .border(if (f) 1.5.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
-                .onFocusChanged { f = it.isFocused }.clickable { if (isDone) onRemove() else onInstall() }.padding(vertical = 11.dp, horizontal = 4.dp),
+                .onFocusChanged { f = it.isFocused }.clickable(onClick = onOpenDetails).padding(vertical = 11.dp, horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF1A1A20)), Alignment.Center) {
@@ -289,4 +289,3 @@ private fun GlobeIcon(tint: Color) {
         drawLine(tint, Offset(center.x - r, center.y), Offset(center.x + r, center.y), sw)
     }
 }
-
