@@ -37,7 +37,8 @@ data class UserProfile(
     val name: String,
     val colorIdx: Int,
     val isKids: Boolean = false,
-    val iconId: Int = -1
+    val iconId: Int = -1,
+    val avatarUrl: String? = null
 )
 
 object ProfileStore {
@@ -59,7 +60,7 @@ object ProfileStore {
                 UserProfile("1", "Main", 0, false, 0),
                 UserProfile("2", "Guest", 1, false, 1),
                 UserProfile("3", "Family", 2, false, 2),
-                UserProfile("4", "Kids", 3, true, 14)
+                UserProfile("4", "Kids", 3, true, 8)
             ).also { save(ctx, it) }
         }
         profiles = loaded
@@ -71,16 +72,16 @@ object ProfileStore {
         ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("active_id", profile.id).apply()
     }
 
-    fun addProfile(ctx: Context, name: String, colorIdx: Int, isKids: Boolean = false, iconId: Int = -1) {
-        val resolvedIcon = if (iconId >= 0) iconId else if (isKids) 14 else (colorIdx % AVATARS.size)
-        val item = UserProfile("p_${System.currentTimeMillis()}", name.trim().ifBlank { "Profile ${profiles.size + 1}" }, colorIdx % AVATARS.size, isKids, resolvedIcon)
+    fun addProfile(ctx: Context, name: String, colorIdx: Int, isKids: Boolean = false, iconId: Int = -1, avatarUrl: String? = null) {
+        val resolvedIcon = if (iconId in CLASSIC_PRESETS.indices) iconId else if (isKids) 8 else (colorIdx % AVATARS.size)
+        val item = UserProfile("p_${System.currentTimeMillis()}", name.trim().ifBlank { "Profile ${profiles.size + 1}" }, colorIdx % AVATARS.size, isKids, resolvedIcon, avatarUrl)
         val next = profiles + item; profiles = next; save(ctx, next); select(ctx, item)
     }
 
-    fun updateProfile(ctx: Context, id: String, name: String, colorIdx: Int, isKids: Boolean? = null, iconId: Int? = null) {
+    fun updateProfile(ctx: Context, id: String, name: String, colorIdx: Int, isKids: Boolean? = null, iconId: Int? = null, avatarUrl: String? = null) {
         val idx = colorIdx % AVATARS.size; val clean = name.trim().ifBlank { "Profile" }
         val next = profiles.map {
-            if (it.id == id) it.copy(name = clean, colorIdx = idx, isKids = isKids ?: it.isKids, iconId = iconId ?: it.iconId) else it
+            if (it.id == id) it.copy(name = clean, colorIdx = idx, isKids = isKids ?: it.isKids, iconId = iconId ?: it.iconId, avatarUrl = avatarUrl) else it
         }
         profiles = next; save(ctx, next); if (activeProfile.id == id) activeProfile = next.first { it.id == id }
     }
@@ -92,14 +93,14 @@ object ProfileStore {
     }
 
     fun avatarColors(profile: UserProfile): Pair<Color, Color> {
-        val p = resolvePreset(profile)
+        val p = resolveClassicPreset(profile)
         return p.top to p.bot
     }
 
     private fun save(ctx: Context, list: List<UserProfile>) {
         val arr = JSONArray()
         list.forEach {
-            arr.put(JSONObject().put("id", it.id).put("n", it.name).put("c", it.colorIdx).put("k", it.isKids).put("ic", it.iconId))
+            arr.put(JSONObject().put("id", it.id).put("n", it.name).put("c", it.colorIdx).put("k", it.isKids).put("ic", it.iconId).put("url", it.avatarUrl.orEmpty()))
         }
         ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("profiles", arr.toString()).apply()
     }
@@ -110,15 +111,16 @@ object ProfileStore {
             val o = arr.getJSONObject(i)
             val kids = o.optBoolean("k", false)
             val c = o.optInt("c", i % AVATARS.size)
-            val ic = if (o.has("ic")) o.optInt("ic", -1) else if (kids) 14 else c
-            UserProfile(o.optString("id", "p$i"), o.optString("n", "Profile"), c, kids, ic)
+            val ic = if (o.has("ic")) o.optInt("ic", -1) else if (kids) 8 else c
+            val u = o.optString("url", "").ifBlank { null }
+            UserProfile(o.optString("id", "p$i"), o.optString("n", "Profile"), c, kids, ic, u)
         }
     }.getOrDefault(emptyList())
 }
 
 @Composable
 fun ProfileAvatarBox(profile: UserProfile, sizeDp: Dp, bordered: Boolean = false, radiusDp: Dp? = null) {
-    RenderPresetAvatar(resolvePreset(profile), sizeDp, bordered, radiusDp)
+    RenderProfileAvatar(profile, sizeDp, bordered, radiusDp)
 }
 
 @Composable
@@ -245,3 +247,4 @@ fun ManageProfilesOverlay(act: FragmentActivity, onClose: () -> Unit) {
         Spacer(Modifier.weight(1f))
     }
 }
+
