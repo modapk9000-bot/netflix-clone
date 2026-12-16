@@ -1,6 +1,7 @@
 package com.lagradost.cloudstream3
 
 import android.util.Base64
+import com.fasterxml.jackson.databind.json.JsonMapper
 import com.lagradost.cloudstream3.utils.AppUtils
 import com.lagradost.cloudstream3.utils.ExtractorApi
 import com.lagradost.cloudstream3.utils.ExtractorLink
@@ -13,7 +14,7 @@ import java.util.Locale
 const val USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
-val mapper = AppUtils.mapper
+val mapper: JsonMapper = AppUtils.mapper
 val unixTime: Long get() = System.currentTimeMillis() / 1000L
 val unixTimeMS: Long get() = System.currentTimeMillis()
 
@@ -320,3 +321,4 @@ suspend fun loadExtractor(
     subtitleCallback: (SubtitleFile) -> Unit,
     callback: (ExtractorLink) -> Unit
 ): Boolean = utilsLoadExtractor(url, referer, subtitleCallback, callback)
+
