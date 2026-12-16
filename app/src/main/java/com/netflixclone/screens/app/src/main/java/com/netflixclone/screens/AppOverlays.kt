@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -38,6 +39,7 @@ import java.io.File
 
 @Composable
 internal fun NotificationsSheet(act: FragmentActivity, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
     val items = remember { PluginRepository.getPopularCachedItems(14) }
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
         OverlayTopBar("Notifications", onClose)
@@ -78,6 +80,7 @@ internal fun NotificationsSheet(act: FragmentActivity, onClose: () -> Unit) {
 
 @Composable
 internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
     val ver = DownloadStore.version
     val list = remember(ver) { DownloadStore.getAll(act) }
 
@@ -159,6 +162,7 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
 
 @Composable
 internal fun ProfileSettingsSheet(act: FragmentActivity, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
     val curDns = CloudStreamNetwork.dnsIndex
     val curJsDelivr = CloudStreamNetwork.jsDelivrEnabled
 
@@ -171,7 +175,7 @@ internal fun ProfileSettingsSheet(act: FragmentActivity, onClose: () -> Unit) {
         ) {
             Box(Modifier.align(Alignment.CenterHorizontally).width(40.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x44FFFFFF)))
             Spacer(Modifier.height(6.dp))
-            SettingsRow(Icons.Outlined.Settings, "Extensions & Repositories", "Repos, shortcodes & .cs3 plugins") {
+            SettingsRow(Icons.Outlined.Settings, "Extensions & Repositories", "Manage repositories & streaming sources") {
                 onClose()
                 act.startActivity(Intent(act, PluginsActivity::class.java))
                 @Suppress("DEPRECATION") act.overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
@@ -197,7 +201,7 @@ internal fun ProfileSettingsSheet(act: FragmentActivity, onClose: () -> Unit) {
             }
             SettingsRow(Icons.Filled.Delete, "Clear Cache & History", "Reset network cache & watch history") {
                 CloudStreamNetwork.clearHttpCache(act)
-                WatchHistoryStore.getContinueWatching(act).forEach { WatchHistoryStore.removeContinueWatching(act, it.mediaId) }
+                WatchHistoryStore.clearActiveProfileHistory(act)
                 TabSignals.myNetflixTick++; Toast.makeText(act, "Cache & history cleared", Toast.LENGTH_SHORT).show(); onClose()
             }
         }
