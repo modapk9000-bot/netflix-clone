@@ -1,6 +1,7 @@
 package com.netflixclone.screens
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import android.content.res.Configuration
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -37,6 +38,7 @@ fun DownloadsScreen() {
     val statusTop = remember(isTv, density) { if (isTv) 8.dp else { val id = act.resources.getIdentifier("status_bar_height", "dimen", "android"); with(density) { if (id > 0) act.resources.getDimensionPixelSize(id).toDp() else 28.dp } } }
 
     val activeProfile = ProfileStore.activeProfile
+    val histVer = WatchHistoryStore.version
     val tabTick = TabSignals.myNetflixTick
     var cwList by remember { mutableStateOf<List<SavedMediaEntry>>(emptyList()) }
     var myList by remember { mutableStateOf<List<SavedMediaEntry>>(emptyList()) }
@@ -51,7 +53,8 @@ fun DownloadsScreen() {
         quickPicks = PluginRepository.getPopularCachedItems(14)
     }
 
-    LaunchedEffect(tabTick) { refreshAll() }
+    LaunchedEffect(tabTick, activeProfile.id, histVer) { refreshAll() }
+    BackHandler(enabled = seeAllTitle != null) { seeAllTitle = null }
     DisposableEffect(lifecycle) {
         val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) refreshAll() }
         lifecycle.lifecycle.addObserver(obs); onDispose { lifecycle.lifecycle.removeObserver(obs) }
@@ -182,7 +185,8 @@ private fun LandscapeResumeCard(item: SavedMediaEntry, onOpen: () -> Unit, onSha
 @Composable
 private fun PosterTile(title: String, posterUrl: String?, loved: Boolean, onClick: () -> Unit) {
     var foc by remember { mutableStateOf(false) }
-    Box(Modifier.width(108.dp).height(158.dp).graphicsLayer { val s = if (foc) 1.06f else 1f; scaleX = s; scaleY = s }.clip(RoundedCornerShape(6.dp)).background(Color(0xFF1A1A22)).border(if (foc) 2.dp else 0.dp, if (foc) Color.White else Color.Transparent, RoundedCornerShape(6.dp)).onFocusChanged { foc = it.isFocused }.clickable(onClick = onClick)) {
+    Box(Modifier.width(108.dp).height(158.dp).graphicsLayer { val s = if (foc) 1.06f else 1f; scaleX = s; scaleY = s }.clip(RoundedCornerShape(6.dp)).background(Color(0xFF1A1A22)).border(if (foc) 2.dp else 0.dp, if (foc) Color.White else Color.Transparent, RoundedCornerShape(6.dp)).onFocusChanged { foc = it.isFocused }.clickable(onClick = onClick), Alignment.Center) {
+        if (title.isNotBlank()) Text(title, color = Color(0xFF7C7C88), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(8.dp))
         AsyncImage(posterUrl, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         if (loved) Box(Modifier.align(Alignment.TopEnd).padding(5.dp).size(22.dp).clip(CircleShape).background(Color(0xCCE50914)), Alignment.Center) { Icon(Icons.Filled.Favorite, null, tint = Color.White, modifier = Modifier.size(12.dp)) }
     }
