@@ -47,8 +47,19 @@ object WatchHistoryStore {
         else mainHandler.post { version++ }
     }
 
-    private fun prefs(ctx: Context) =
-        ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun prefs(ctx: Context): android.content.SharedPreferences {
+        val pid = ProfileStore.activeProfile.id.trim()
+        val name = if (pid.isBlank() || pid == "1") PREFS else "${PREFS}_$pid"
+        return ctx.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
+    }
+
+    fun clearActiveProfileHistory(ctx: Context) {
+        val p = prefs(ctx)
+        val ed = p.edit().remove(KEY_CONTINUE)
+        p.all.keys.filter { it.startsWith(KEY_POS_PREFIX) }.forEach { ed.remove(it) }
+        ed.commit()
+        bump()
+    }
 
     fun getMyList(ctx: Context): List<SavedMediaEntry> =
         decodeList(prefs(ctx).getString(KEY_MY_LIST, null)).sortedByDescending { it.updatedAt }
