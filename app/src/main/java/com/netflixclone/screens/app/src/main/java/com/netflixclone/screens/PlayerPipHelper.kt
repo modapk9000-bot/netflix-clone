@@ -8,9 +8,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.util.Rational
+import android.view.KeyEvent
+import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -27,10 +31,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.PlayerView
+import com.netflixclone.plugins.PluginRepository
+import com.netflixclone.plugins.WatchHistoryStore
 
+@OptIn(UnstableApi::class)
 internal object PlayerPipHelper {
     const val ACTION_PIP = "com.nightflix.app.ACTION_PIP_CONTROL"
     const val EXTRA_CMD = "cmd"
@@ -41,6 +52,15 @@ internal object PlayerPipHelper {
     fun isSupported(act: AppCompatActivity): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             act.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    fun styleSubtitles(playerView: PlayerView) {
+        playerView.subtitleView?.apply {
+            setApplyEmbeddedStyles(false)
+            setApplyEmbeddedFontSizes(false)
+            setBottomPaddingFraction(0.10f)
+            setStyle(CaptionStyleCompat(Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW, Color.BLACK, Typeface.DEFAULT_BOLD))
+        }
+    }
 
     fun buildParams(act: AppCompatActivity, isPlaying: Boolean, videoW: Int, videoH: Int): PictureInPictureParams? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
@@ -100,6 +120,53 @@ internal object PlayerPipHelper {
         }
     }
 
+    fun persistWatch(
+        ctx: Context, mediaId: Int, baseTitle: String, epLabel: String?,
+        posMs: Long, durMs: Long, finished: Boolean, posterUrl: String?, isSeries: Boolean
+    ) {
+        if (mediaId == 0) return
+        val dur = durMs.takeIf { it > 0L } ?: 0L
+        val pos = if (finished && dur > 0L) dur else posMs.coerceAtLeast(0L)
+        val c = PluginRepository.getCachedItem(mediaId)
+        val t = c?.title?.takeIf { it.isNotBlank() && !it.equals(c.apiName, true) } ?: baseTitle
+        WatchHistoryStore.saveProgress(ctx, mediaId, t, epLabel, pos, dur, c?.url.orEmpty(), c?.apiName.orEmpty(), posterUrl ?: c?.posterUrl, isSeries)
+    }
+
+    fun handleKeyDown(
+        keyCode: Int, p: ExoPlayer?, ui: PlayerUiState, hasNext: Boolean,
+        onNext: () -> Unit, onCancelNext: () -> Unit, onFinish: () -> Unit
+    ): Boolean = when (keyCode) {
+        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+            if (p?.playbackState == Player.STATE_ENDED && hasNext) { onNext(); true }
+            else if (p != null) { if (p.isPlaying) p.pause() else p.play(); ui.pingControls(true); true }
+            else false
+        }
+        KeyEvent.KEYCODE_DPAD_LEFT -> if (p != null) { p.seekTo((p.currentPosition - 10_000L).coerceAtLeast(0L)); ui.pingControls(true); true } else false
+        KeyEvent.KEYCODE_DPAD_RIGHT -> if (p != null) { p.seekTo((p.currentPosition + 10_000L).coerceAtMost(p.duration.takeIf { it > 0L } ?: Long.MAX_VALUE)); ui.pingControls(true); true } else false
+        KeyEvent.KEYCODE_MEDIA_NEXT -> if (hasNext) { onNext(); true } else false
+        KeyEvent.KEYCODE_BACK -> when {
+            ui.isLocked -> { ui.showUnlockPill = true; true }
+            ui.showNextCard -> { onCancelNext(); true }
+            else -> { onFinish(); true }
+        }
+        else -> false
+    }
+
+    fun buildStartIntent(
+        context: Context, title: String, streamUrl: String, userAgent: String?, referer: String?,
+        mediaId: Int, episodeLabel: String?, posterUrl: String?, isSeries: Boolean, resumePositionMs: Long
+    ): Intent = Intent(context, PlayerActivity::class.java).apply {
+        putExtra(PlayerActivity.EXTRA_TITLE, title)
+        putExtra(PlayerActivity.EXTRA_STREAM_URL, streamUrl)
+        if (!userAgent.isNullOrBlank()) putExtra(PlayerActivity.EXTRA_USER_AGENT, userAgent)
+        if (!referer.isNullOrBlank()) putExtra(PlayerActivity.EXTRA_REFERER, referer)
+        if (mediaId != 0) putExtra(PlayerActivity.EXTRA_MEDIA_ID, mediaId)
+        if (!episodeLabel.isNullOrBlank()) putExtra(PlayerActivity.EXTRA_EPISODE_LABEL, episodeLabel)
+        if (!posterUrl.isNullOrBlank()) putExtra(PlayerActivity.EXTRA_POSTER_URL, posterUrl)
+        putExtra(PlayerActivity.EXTRA_IS_SERIES, isSeries)
+        if (resumePositionMs >= 0L) putExtra(PlayerActivity.EXTRA_RESUME_MS, resumePositionMs)
+    }
+
     private fun makeAction(act: AppCompatActivity, cmd: Int, iconRes: Int, title: String): RemoteAction {
         val intent = Intent(ACTION_PIP).setPackage(act.packageName).putExtra(EXTRA_CMD, cmd)
         val pi = PendingIntent.getBroadcast(act, cmd, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -110,15 +177,16 @@ internal object PlayerPipHelper {
 @Composable
 internal fun PlayerPipPill(onClick: () -> Unit) {
     Box(
-        Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0x55000000))
-            .border(0.8.dp, Color(0x55FFFFFF), RoundedCornerShape(6.dp))
+        Modifier.clip(RoundedCornerShape(6.dp)).background(androidx.compose.ui.graphics.Color(0x55000000))
+            .border(0.8.dp, androidx.compose.ui.graphics.Color(0x55FFFFFF), RoundedCornerShape(6.dp))
             .clickable(onClick = onClick).padding(horizontal = 9.dp, vertical = 5.dp),
         Alignment.Center
     ) {
         Canvas(Modifier.size(18.dp, 15.dp)) {
             val sw = 1.5.dp.toPx()
-            drawRoundRect(Color.White, Offset(1f, 1f), Size(size.width - 2f, size.height - 2f), CornerRadius(3f), style = Stroke(sw))
-            drawRoundRect(Color.White, Offset(size.width * 0.48f, size.height * 0.44f), Size(size.width * 0.38f, size.height * 0.38f), CornerRadius(2f))
+            drawRoundRect(androidx.compose.ui.graphics.Color.White, Offset(1f, 1f), Size(size.width - 2f, size.height - 2f), CornerRadius(3f), style = Stroke(sw))
+            drawRoundRect(androidx.compose.ui.graphics.Color.White, Offset(size.width * 0.48f, size.height * 0.44f), Size(size.width * 0.38f, size.height * 0.38f), CornerRadius(2f))
         }
     }
 }
+
