@@ -18,7 +18,6 @@ import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.CaptionStyleCompat
 import com.netflixclone.databinding.ActivityPlayerBinding
 import com.netflixclone.plugins.DownloadStore
 import com.netflixclone.plugins.PluginRepository
@@ -50,16 +49,15 @@ class PlayerActivity : AppCompatActivity() {
     private val isOffline get() = streamUrl.startsWith("file://", true) || streamUrl.startsWith("content://", true)
 
     private val pipReceiver = PlayerPipHelper.createReceiver(
-        onRewind = { exoPlayer?.let { p -> p.seekTo((p.currentPosition - SEEK_MS).coerceAtLeast(0L)) } },
+        onRewind = { exoPlayer?.let { p -> p.seekTo((p.currentPosition - 10_000L).coerceAtLeast(0L)) } },
         onPlayPause = { exoPlayer?.let { p -> if (p.isPlaying) p.pause() else p.play() } },
-        onForward = { exoPlayer?.let { p -> p.seekTo((p.currentPosition + SEEK_MS).coerceAtMost(p.duration.takeIf { it > 0L } ?: Long.MAX_VALUE)) } }
+        onForward = { exoPlayer?.let { p -> p.seekTo((p.currentPosition + 10_000L).coerceAtMost(p.duration.takeIf { it > 0L } ?: Long.MAX_VALUE)) } }
     )
 
     private val poller = object : Runnable {
         override fun run() {
             exoPlayer?.let { p ->
-                val dur = p.duration.takeIf { it > 0L } ?: 0L
-                val pos = p.currentPosition.coerceAtLeast(0L)
+                val dur = p.duration.takeIf { it > 0L } ?: 0L; val pos = p.currentPosition.coerceAtLeast(0L)
                 ui.positionMs = pos; ui.bufferedMs = p.bufferedPosition.coerceAtLeast(pos); ui.durationMs = dur
                 if (nextEp != null && !ui.isLocked && !ui.inPipMode && !nextDismissed && !cdRunning && dur > 60_000L && pos > 0L) {
                     val left = dur - pos
@@ -86,12 +84,8 @@ class PlayerActivity : AppCompatActivity() {
         audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         binding = ActivityPlayerBinding.inflate(layoutInflater)
         setContentView(binding.root); PlayerTrackPrefs.hideSystemBars(this)
+        PlayerPipHelper.styleSubtitles(binding.playerView)
         ui.canPip = PlayerPipHelper.isSupported(this)
-
-        binding.playerView.subtitleView?.apply {
-            setApplyEmbeddedStyles(false); setApplyEmbeddedFontSizes(false); setBottomPaddingFraction(0.10f)
-            setStyle(CaptionStyleCompat(android.graphics.Color.WHITE, android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW, android.graphics.Color.BLACK, android.graphics.Typeface.DEFAULT_BOLD))
-        }
 
         binding.playerOverlayCompose.setContent {
             NetflixPlayerOverlay(
@@ -118,26 +112,23 @@ class PlayerActivity : AppCompatActivity() {
                 getStartVolume = { audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
             )
         }
-
         applyIntentData(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent); setIntent(intent)
-        releasePlayer(); applyIntentData(intent); initializePlayer()
+        super.onNewIntent(intent); setIntent(intent); releasePlayer(); applyIntentData(intent); initializePlayer()
     }
 
     private fun applyIntentData(src: Intent) {
         streamUrl = src.getStringExtra(EXTRA_STREAM_URL).orEmpty().trim()
-        val rawTitle = src.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Netflix" }
-        baseTitle = rawTitle.replace(EP_SUFFIX_REGEX, "").trim().ifBlank { rawTitle }
+        val raw = src.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Netflix" }
+        baseTitle = raw.replace(EP_SUFFIX_REGEX, "").trim().ifBlank { raw }
         mediaId = src.getIntExtra(EXTRA_MEDIA_ID, 0)
         epLabel = src.getStringExtra(EXTRA_EPISODE_LABEL)?.takeIf { it.isNotBlank() }
         posterUrl = src.getStringExtra(EXTRA_POSTER_URL)?.takeIf { it.isNotBlank() }
         isSeries = src.getBooleanExtra(EXTRA_IS_SERIES, false)
         triedHls = false; playReady = true; epQueue = emptyList(); nextEp = null; ui.hasEpisodes = false; ui.nextEpLabel = null
         ui.title = baseTitle; ui.subtitle = epLabel
-
         val exp = src.getLongExtra(EXTRA_RESUME_MS, -1L)
         val saved = if (exp >= 0L) exp else WatchHistoryStore.getResumePosition(this, mediaId, epLabel)
         playPos = if (saved > 5_000L) saved.also { ui.showHud("Resuming ${WatchHistoryStore.formatTime(it)}") } else 0L
@@ -145,8 +136,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun enterPipIfPossible() {
-        val playing = exoPlayer?.isPlaying == true
-        if (PlayerPipHelper.enterPip(this, playing, vidW, vidH)) { ui.inPipMode = true; ui.controlsVisible = false }
+        if (PlayerPipHelper.enterPip(this, exoPlayer?.isPlaying == true, vidW, vidH)) { ui.inPipMode = true; ui.controlsVisible = false }
     }
 
     override fun onUserLeaveHint() {
@@ -216,14 +206,8 @@ class PlayerActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun saveProgress(p: ExoPlayer, finished: Boolean = false) {
-        if (mediaId == 0) return
-        val dur = p.duration.takeIf { it > 0L } ?: 0L
-        val pos = if (finished && dur > 0L) dur else p.currentPosition.coerceAtLeast(0L)
-        val c = PluginRepository.getCachedItem(mediaId)
-        val t = c?.title?.takeIf { it.isNotBlank() && !it.equals(c.apiName, true) } ?: baseTitle
-        WatchHistoryStore.saveProgress(this, mediaId, t, epLabel, pos, dur, c?.url.orEmpty(), c?.apiName.orEmpty(), posterUrl ?: c?.posterUrl, isSeries)
-    }
+    private fun saveProgress(p: ExoPlayer, fin: Boolean = false) =
+        PlayerPipHelper.persistWatch(this, mediaId, baseTitle, epLabel, p.currentPosition, p.duration, fin, posterUrl, isSeries)
 
     private fun refreshQualityChip() {
         val h = PlayerTrackDialogs.activeVideoHeight(exoPlayer)
@@ -243,14 +227,12 @@ class PlayerActivity : AppCompatActivity() {
             override fun onPlaybackStateChanged(st: Int) {
                 ui.isBuffering = st == Player.STATE_BUFFERING || switching
                 if (st == Player.STATE_ENDED) {
-                    saveProgress(player, true)
-                    PlayerPipHelper.updateParams(this@PlayerActivity, false, vidW, vidH)
+                    saveProgress(player, true); PlayerPipHelper.updateParams(this@PlayerActivity, false, vidW, vidH)
                     if (nextEp != null && !ui.inPipMode) { ui.isLocked = false; nextDismissed = false; ui.showNextCard = true; cdRunning = true; ui.nextCountdown = 5; handler.removeCallbacks(cdTick); handler.postDelayed(cdTick, 1000L) }
                 }
             }
             override fun onIsPlayingChanged(playing: Boolean) {
-                ui.isPlaying = playing
-                PlayerPipHelper.updateParams(this@PlayerActivity, playing, vidW, vidH)
+                ui.isPlaying = playing; PlayerPipHelper.updateParams(this@PlayerActivity, playing, vidW, vidH)
                 if (!playing && player.playbackState == Player.STATE_READY) saveProgress(player, false)
                 if (playing) refreshQualityChip()
             }
@@ -286,23 +268,11 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            val p = exoPlayer
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                    if (p?.playbackState == Player.STATE_ENDED && nextEp != null) { cancelCountdown(false); nextEp?.let(::switchToEpisode); return true }
-                    if (p != null) { if (p.isPlaying) p.pause() else p.play(); ui.pingControls(true); return true }
-                }
-                KeyEvent.KEYCODE_DPAD_LEFT -> if (p != null) { p.seekTo((p.currentPosition - SEEK_MS).coerceAtLeast(0L)); ui.pingControls(true); return true }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> if (p != null) { p.seekTo((p.currentPosition + SEEK_MS).coerceAtMost(p.duration.takeIf { it > 0L } ?: Long.MAX_VALUE)); ui.pingControls(true); return true }
-                KeyEvent.KEYCODE_MEDIA_NEXT -> if (nextEp != null) { cancelCountdown(false); nextEp?.let(::switchToEpisode); return true }
-                KeyEvent.KEYCODE_BACK -> {
-                    if (ui.isLocked) { ui.showUnlockPill = true; return true }
-                    if (ui.showNextCard) { cancelCountdown(true); return true }
-                    finish(); return true
-                }
-            }
-        }
+        if (event.action == KeyEvent.ACTION_DOWN && PlayerPipHelper.handleKeyDown(
+                event.keyCode, exoPlayer, ui, nextEp != null,
+                { cancelCountdown(false); nextEp?.let(::switchToEpisode) }, { cancelCountdown(true) }, { finish() }
+            )
+        ) return true
         return super.dispatchKeyEvent(event)
     }
 
@@ -313,15 +283,11 @@ class PlayerActivity : AppCompatActivity() {
         const val EXTRA_POSTER_URL = "extra_poster_url"; const val EXTRA_IS_SERIES = "extra_is_series"
         const val EXTRA_RESUME_MS = "extra_resume_ms"
         private val EP_SUFFIX_REGEX = Regex("\\s*S\\d+\\s*E\\d+.*$", RegexOption.IGNORE_CASE)
-        private const val SEEK_MS = 10_000L
 
         fun start(
             context: Context, title: String, streamUrl: String, userAgent: String? = null, referer: String? = null,
             mediaId: Int = 0, episodeLabel: String? = null, posterUrl: String? = null, isSeries: Boolean = false, resumePositionMs: Long = -1L
-        ) {
-            context.startActivity(Intent(context, PlayerActivity::class.java).apply {
-                putExtra(EXTRA_TITLE, title); putExtra(EXTRA_STREAM_URL, streamUrl)
-                if (!userAgent.isNullOrBlank()) putExtra(EXTRA_USER_AGENT, userAgent)
-                if (!referer.isNullOrBlank()) putExtra(EXTRA_REFERER, referer)
-                if (mediaId != 0) putExtra(EXTRA_MEDIA_ID, mediaId)
-                if (!episodeLabel.isNullOrBlank()) putExtra(EXTRA_EPISODE_LABEL, e
+        ) = context.startActivity(PlayerPipHelper.buildStartIntent(context, title, streamUrl, userAgent, referer, mediaId, episodeLabel, posterUrl, isSeries, resumePositionMs))
+    }
+}
+
