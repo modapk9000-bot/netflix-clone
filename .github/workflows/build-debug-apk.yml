@@ -26,7 +26,13 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug --no-daemon --console=plain 2>&1 | tee build.log || {
+            echo "=== ERROR SUMMARY ==="
+            grep -E "FAILURE:|What went wrong|Caused by:|e: file:|Execution failed|Exception|Error:" build.log | head -n 45
+            exit 1
+          }
 
       - name: Upload Nightflix Debug APK
         uses: actions/upload-artifact@v4
