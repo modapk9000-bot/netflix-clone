@@ -89,8 +89,10 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     var bootstrapping by remember { mutableStateOf(providers.isEmpty()) }
     var filter by remember { mutableStateOf<String?>(null) }
     var showCats by remember { mutableStateOf(false) }
-    var cwList by remember { mutableStateOf(WatchHistoryStore.getContinueWatching(act)) }
-    var myList by remember { mutableStateOf(WatchHistoryStore.getMyList(act)) }
+    val activeProfileId = ProfileStore.activeProfile.id
+    val histVer = WatchHistoryStore.version
+    var cwList by remember(activeProfileId, histVer) { mutableStateOf(WatchHistoryStore.getContinueWatching(act)) }
+    var myList by remember(activeProfileId, histVer) { mutableStateOf(WatchHistoryStore.getMyList(act)) }
     var loadedSig by remember { mutableStateOf<String?>(null) }
     var ambient by remember { mutableStateOf(Color(0xFF28283B)) }
 
@@ -336,4 +338,3 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
         }
     }
 }
-
