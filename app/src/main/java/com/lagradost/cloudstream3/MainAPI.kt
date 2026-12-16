@@ -6,6 +6,8 @@ import com.lagradost.cloudstream3.utils.AppUtils
 import com.lagradost.cloudstream3.utils.ExtractorApi
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.loadExtractor as utilsLoadExtractor
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.Json
 import okhttp3.Interceptor
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -16,6 +18,15 @@ import kotlin.math.absoluteValue
 const val AllLanguagesName = "universal"
 const val USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+@OptIn(ExperimentalSerializationApi::class)
+val json: Json = Json {
+    encodeDefaults = true
+    explicitNulls = false
+    ignoreUnknownKeys = true
+    isLenient = true
+    coerceInputValues = true
+}
 
 val mapper: JsonMapper = AppUtils.mapper
 val unixTime: Long get() = System.currentTimeMillis() / 1000L
