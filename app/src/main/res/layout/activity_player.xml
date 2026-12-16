@@ -13,51 +13,11 @@
         android:background="@color/black"
         app:resize_mode="fit"
         app:show_buffering="never"
-        app:use_controller="true" />
+        app:use_controller="false" />
 
-    <LinearLayout
-        android:id="@+id/player_title_bar"
+    <androidx.compose.ui.platform.ComposeView
+        android:id="@+id/player_overlay_compose"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@drawable/gradient_top_bottom_bg"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingHorizontal="20dp"
-        android:paddingVertical="14dp"
-        android:visibility="gone">
-
-        <ImageButton
-            android:id="@+id/back_button"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Back"
-            android:focusable="true"
-            android:focusableInTouchMode="false"
-            android:foreground="@drawable/tv_focus_selector"
-            android:padding="8dp"
-            android:src="@drawable/ic_arrow_back"
-            app:tint="@color/white" />
-
-        <TextView
-            android:id="@+id/player_title_text"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textColor="@color/white"
-            android:textSize="18sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <ProgressBar
-        android:id="@+id/loading_spinner"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:layout_gravity="center"
-        android:indeterminateTint="@color/red"
-        android:visibility="visible" />
+        android:layout_height="match_parent" />
 
 </FrameLayout>
