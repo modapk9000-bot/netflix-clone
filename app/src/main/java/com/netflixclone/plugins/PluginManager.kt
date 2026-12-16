@@ -11,17 +11,14 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.plugins.BasePlugin
-import dalvik.system.DexClassLoader
-import dalvik.system.DexFile
+import com.lagradost.cloudstream3.plugins.Plugin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import java.lang.reflect.Modifier
 import java.util.UUID
-import java.util.zip.ZipFile
 
 data class InstalledPlugin(
     val id: String, val name: String, val mainUrl: String, val className: String, val filePath: String,
@@ -145,19 +142,19 @@ class PluginManager private constructor(context: Context) {
 
     fun hasPluginSettings(item: RepoPluginItem): Boolean {
         val m = rawPlugins().firstOrNull { matchesItem(it, item) } ?: return false
-        return getPluginInstance(m)?.openSettings != null
+        return (getPluginInstance(m) as? Plugin)?.openSettings != null
     }
 
     fun openPluginSettings(ctx: Context, item: RepoPluginItem): Boolean {
         val m = rawPlugins().firstOrNull { matchesItem(it, item) } ?: return false
-        val fn = getPluginInstance(m)?.openSettings ?: return false
+        val fn = (getPluginInstance(m) as? Plugin)?.openSettings ?: return false
         return runCatching { fn.invoke(ctx); true }.getOrDefault(false)
     }
 
     private fun getPluginInstance(p: InstalledPlugin): BasePlugin? {
         loadedPlugins[p.filePath]?.let { return it }
         val f = File(p.filePath); if (!f.exists()) return null
-        runCatching { loadAllApisFromFile(f, p.className) }
+        runCatching { Cs3DexLoader.loadAllApisFromFile(appContext, optDexDir, f, p.className, true, loadedPlugins) }
         return loadedPlugins[p.filePath]
     }
 
@@ -170,7 +167,8 @@ class PluginManager private constructor(context: Context) {
         val cur = rawPlugins(); val t = cur.find { it.id == id }
         if (t != null) {
             if (cur.none { it.id != id && it.filePath == t.filePath }) {
-                fileApisCache.remove(t.filePath); loadedPlugins.remove(t.filePath); runCatching { File(t.filePath).delete() }
+                runCatching { loadedPlugins.remove(t.filePath)?.beforeUnload() }
+                fileApisCache.remove(t.filePath); runCatching { File(t.filePath).delete() }
             }
             loadedApiCache.remove(id)
         }
@@ -183,7 +181,9 @@ class PluginManager private constructor(context: Context) {
             val cached = loadedApiCache[p.id]
             if (cached != null) { result.add(cached); continue }
             val file = File(p.filePath); if (!file.exists()) continue
-            val apis = fileApisCache.getOrPut(p.filePath) { loadAllApisFromFile(file, p.className).first }
+            val apis = fileApisCache.getOrPut(p.filePath) {
+                Cs3DexLoader.loadAllApisFromFile(appContext, optDexDir, file, p.className, true, loadedPlugins).first
+            }
             val m = apis.find { !p.apiClassName.isNullOrBlank() && it.javaClass.name == p.apiClassName }
                 ?: apis.find { it.name.equals(p.name, true) } ?: apis.getOrNull(p.apiIndex)
             if (m != null) { loadedApiCache[p.id] = m; result.add(m) }
@@ -262,22 +262,14 @@ class PluginManager private constructor(context: Context) {
     }
 
     private fun registerCs3File(tempFile: File, sourceUrl: String): List<InstalledPlugin> {
-        var mName = ""; var mCls = ""; var mVer = 1
-        runCatching {
-            ZipFile(tempFile).use { zip ->
-                zip.getEntry("manifest.json")?.let { e ->
-                    val j = JSONObject(zip.getInputStream(e).bufferedReader().use { it.readText() })
-                    mName = j.optString("name", ""); mCls = j.optString("pluginClassName", ""); mVer = j.optInt("version", 1)
-                }
-            }
-        }
+        val m = Cs3DexLoader.readManifest(tempFile)
         PluginRepository.lastPluginError = null
-        val (apis, errs) = loadAllApisFromFile(tempFile, mCls)
+        val (apis, errs) = Cs3DexLoader.loadAllApisFromFile(appContext, optDexDir, tempFile, m.className, m.requiresResources, loadedPlugins)
         if (errs.isNotEmpty()) PluginRepository.lastPluginError = errs.take(4).joinToString("\n")
         if (apis.isEmpty()) {
-            if (mCls.isNotBlank()) {
-                val clean = mName.ifBlank { mCls.substringAfterLast('.') }
-                val p = InstalledPlugin(UUID.randomUUID().toString(), clean, "", mCls, tempFile.absolutePath, mVer, true, 0, null, sourceUrl, isUtility = true)
+            if (m.className.isNotBlank()) {
+                val clean = m.name.ifBlank { m.className.substringAfterLast('.') }
+                val p = InstalledPlugin(UUID.randomUUID().toString(), clean, "", m.className, tempFile.absolutePath, m.version, true, 0, null, sourceUrl, isUtility = true)
                 savePlugins(rawPlugins().filterNot { it.name.equals(clean, true) || it.name.equals("$clean (Extractor)", true) || (sourceUrl.isNotBlank() && it.sourceUrl.equals(sourceUrl, true)) } + p)
                 return listOf(p)
             }
@@ -286,69 +278,15 @@ class PluginManager private constructor(context: Context) {
         fileApisCache[tempFile.absolutePath] = apis
         val created = mutableListOf<InstalledPlugin>(); var cur = rawPlugins()
         apis.forEachIndexed { idx, api ->
-            val name = when { api.name.isNotBlank() && !api.name.equals("Custom", true) -> api.name; mName.isNotBlank() -> mName; else -> api.javaClass.simpleName }
+            val name = when { api.name.isNotBlank() && !api.name.equals("Custom", true) -> api.name; m.name.isNotBlank() -> m.name; else -> api.javaClass.simpleName }
             val ex = cur.find { it.name.equals(name, true) }; val id = ex?.id ?: UUID.randomUUID().toString()
-            val p = InstalledPlugin(id, name, api.mainUrl, mCls.ifBlank { api.javaClass.name }, tempFile.absolutePath, mVer, ex?.enabled ?: true, idx, api.javaClass.name, sourceUrl, isUtility = false)
+            val p = InstalledPlugin(id, name, api.mainUrl, m.className.ifBlank { api.javaClass.name }, tempFile.absolutePath, m.version, ex?.enabled ?: true, idx, api.javaClass.name, sourceUrl, isUtility = false)
             cur = cur.filterNot { it.name.equals(name, true) } + p; loadedApiCache[id] = api; created.add(p)
         }
         savePlugins(cur)
         if (prefs.getString(KEY_SELECTED_PROVIDER, null).isNullOrBlank() && created.isNotEmpty()) setSelectedProviderName(created.first().name)
         return created
     }
-
-    private fun loadAllApisFromFile(file: File, primaryClassName: String): Pair<List<MainAPI>, List<String>> {
-        file.setReadOnly()
-        val loader = DexClassLoader(file.absolutePath, optDexDir.absolutePath, null, appContext.classLoader)
-        val collected = mutableListOf<MainAPI>(); val errors = mutableListOf<String>(); val loaded = mutableSetOf<String>()
-
-        fun addUnique(api: MainAPI) { if (collected.none { it.javaClass.name == api.javaClass.name && it.name.equals(api.name, true) }) collected.add(api) }
-        fun runPlugin(cls: Class<*>) {
-            if (!loaded.add(cls.name)) return
-            val ctor = cls.declaredConstructors.firstOrNull { it.parameterTypes.isEmpty() } ?: return
-            ctor.isAccessible = true; val before = snapshotHolder().size
-            when (val inst = ctor.newInstance()) {
-                is BasePlugin -> {
-                    inst.filename = file.absolutePath; loadedPlugins[file.absolutePath] = inst; inst.load(appContext)
-                    if (inst.registeredMainApis.isEmpty()) runCatching { inst.javaClass.getMethod("load").invoke(inst) }
-                    inst.registeredMainApis.forEach(::addUnique)
-                    snapshotHolder().drop(before).forEach(::addUnique)
-                }
-                is MainAPI -> addUnique(inst)
-            }
-        }
-
-        if (primaryClassName.isNotBlank()) runCatching { runPlugin(loader.loadClass(primaryClassName)) }.onFailure { t -> val r = t.cause ?: t; errors.add("${primaryClassName.substringAfterLast('.')}: ${r.javaClass.simpleName}: ${r.message}") }
-        @Suppress("DEPRECATION")
-        val entries = runCatching { DexFile(file).let { d -> d.entries().toList().also { d.close() } } }.getOrDefault(emptyList())
-        val extra = mutableListOf<Class<*>>()
-        for (n in entries) {
-            if (n.startsWith("com.lagradost.") || n.startsWith("kotlin.") || n.startsWith("kotlinx.") || n.startsWith("android.") || n.startsWith("androidx.") || n.contains("\$Companion") || n.contains("\$WhenMappings") || Regex("\\$\\d+").containsMatchIn(n)) continue
-            runCatching {
-                val c = loader.loadClass(n)
-                if (!c.isInterface && !Modifier.isAbstract(c.modifiers) && !c.isSynthetic && !c.isAnonymousClass && (c.enclosingClass == null || Modifier.isStatic(c.modifiers))) {
-                    when {
-                        BasePlugin::class.java.isAssignableFrom(c) && c != BasePlugin::class.java -> runCatching { runPlugin(c) }.onFailure { errors.add("${c.simpleName}: ${(it.cause ?: it).message}") }
-                        MainAPI::class.java.isAssignableFrom(c) && c != MainAPI::class.java -> extra.add(c)
-                    }
-                }
-            }
-        }
-        val reg = collected.map { it.javaClass.name }.toSet()
-        for (c in extra) {
-            if (c.name in reg) continue
-            val ctor = c.declaredConstructors.firstOrNull { it.parameterTypes.isEmpty() } ?: continue
-            runCatching {
-                ctor.isAccessible = true; val api = ctor.newInstance() as? MainAPI ?: return@runCatching
-                if (api.name.isNotBlank() && !api.name.equals("Custom", true) && (api.mainUrl.isNotBlank() || api.hasMainPage)) addUnique(api)
-            }
-        }
-        return collected to errors
-    }
-
-    private fun snapshotHolder(): List<MainAPI> = runCatching {
-        val c = Class.forName("com.lagradost.cloudstream3.APIHolder")
-        (c.getMethod("getAllProviders").invoke(c.getField("INSTANCE").get(null)) as? List<*>)?.filterIsInstance<MainAPI>().orEmpty()
-    }.getOrDefault(emptyList())
 
     companion object {
         private const val KEY_PLUGINS = "installed_plugins_json"
