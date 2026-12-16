@@ -85,7 +85,7 @@ class BottomNavActivity : BaseActivity() {
         setContentView(binding.root)
 
         TabSignals.activeTab = 0
-        TabSignals.activeOverlay = "profile"
+        TabSignals.activeOverlay = "splash"
         TabSignals.switcher = { selectTab(it) }
         setupUI()
     }
@@ -111,6 +111,7 @@ class BottomNavActivity : BaseActivity() {
             val ov = TabSignals.activeOverlay
             LaunchedEffect(ov) { overlayView.visibility = if (ov != null) View.VISIBLE else View.GONE }
             when (ov) {
+                "splash" -> NetflixIntroSplash { TabSignals.activeOverlay = "profile" }
                 "profile" -> WhoIsWatchingOverlay(this, TabSignals.myNetflixTargetCenter, TabSignals.myNetflixTargetSizePx) { TabSignals.activeOverlay = null }
                 "manage_profiles" -> ManageProfilesOverlay(this) { TabSignals.activeOverlay = null }
                 "notifications" -> NotificationsSheet(this) { TabSignals.activeOverlay = null }
@@ -133,7 +134,7 @@ class BottomNavActivity : BaseActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
-            if (event.keyCode == KeyEvent.KEYCODE_BACK && TabSignals.activeOverlay != null && TabSignals.activeOverlay != "profile") {
+            if (event.keyCode == KeyEvent.KEYCODE_BACK && TabSignals.activeOverlay != null && TabSignals.activeOverlay != "profile" && TabSignals.activeOverlay != "splash") {
                 TabSignals.activeOverlay = null; return true
             }
             val focused = currentFocus
