@@ -62,10 +62,11 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
     var retryTick by remember { mutableStateOf(0) }; var busy by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(if (data?.isSeries == true && data?.episodes.orEmpty().isNotEmpty()) 0 else 1) }
     var season by remember { mutableStateOf(1) }
-    var inMyList by remember(id) { mutableStateOf(WatchHistoryStore.isInMyList(act, id)) }
-    var rating by remember(id) { mutableStateOf(WatchHistoryStore.getRating(act, id)) }
+    val histVer = WatchHistoryStore.version
+    var inMyList by remember(id, histVer) { mutableStateOf(WatchHistoryStore.isInMyList(act, id)) }
+    var rating by remember(id, histVer) { mutableStateOf(WatchHistoryStore.getRating(act, id)) }
     var showRate by remember { mutableStateOf(false) }
-    var resume by remember(id) { mutableStateOf(WatchHistoryStore.getContinueEntry(act, id)) }
+    var resume by remember(id, histVer) { mutableStateOf(WatchHistoryStore.getContinueEntry(act, id)) }
     val dlVer = DownloadStore.version
 
     DisposableEffect(lifecycle, id) {
@@ -212,4 +213,3 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
         }
     }
 }
-
