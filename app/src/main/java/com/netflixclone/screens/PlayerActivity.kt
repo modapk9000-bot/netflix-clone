@@ -13,15 +13,11 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
-import com.lagradost.cloudstream3.Episode
 import com.netflixclone.databinding.ActivityPlayerBinding
 import com.netflixclone.plugins.DownloadStore
 import com.netflixclone.plugins.PluginRepository
@@ -41,6 +37,7 @@ class PlayerActivity : AppCompatActivity() {
     private var exoPlayer: ExoPlayer? = null
     private var streamUrl = ""; private var playPos = 0L; private var playReady = true
     private var triedHls = false; private var resumeInit = false
+    private var audioPrefDone = false; private var subPrefDone = false
     private var mediaId = 0; private var baseTitle = "Netflix"
     private var epLabel: String? = null; private var posterUrl: String? = null; private var isSeries = false
     private var epQueue: List<PlayerEpItem> = emptyList(); private var nextEp: PlayerEpItem? = null
@@ -81,7 +78,7 @@ class PlayerActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         binding = ActivityPlayerBinding.inflate(layoutInflater)
-        setContentView(binding.root); hideSystemUi()
+        setContentView(binding.root); PlayerTrackPrefs.hideSystemBars(this)
 
         binding.playerView.subtitleView?.apply {
             setApplyEmbeddedStyles(false); setApplyEmbeddedFontSizes(false); setBottomPaddingFraction(0.10f)
@@ -107,7 +104,12 @@ class PlayerActivity : AppCompatActivity() {
                 onCycleResize = { resizeIdx = (resizeIdx + 1) % resizeModes.size; binding.playerView.resizeMode = resizeModes[resizeIdx]; ui.resizeLabel = resizeNames[resizeIdx]; ui.showHud("Screen: ${resizeNames[resizeIdx]}") },
                 onOpenSpeed = { PlayerTrackDialogs.showSpeed(this, exoPlayer, currentSpeed) { s, l -> currentSpeed = s; ui.speedLabel = l; ui.showHud("Speed $l") } },
                 onOpenEpisodes = { PlayerTrackDialogs.showEpisodes(this, epQueue, epLabel) { switchToEpisode(it) } },
-                onOpenAudioSubs = { PlayerTrackDialogs.showAudioAndSubtitles(this, exoPlayer) { ui.showHud(it) } },
+                onOpenAudioSubs = {
+                    PlayerTrackDialogs.showAudioAndSubtitles(this, exoPlayer) { type, msg ->
+                        if (type == C.TRACK_TYPE_AUDIO) audioPrefDone = true else if (type == C.TRACK_TYPE_TEXT) subPrefDone = true
+                        ui.showHud(msg)
+                    }
+                },
                 onNextEpisode = { cancelCountdown(false); nextEp?.let(::switchToEpisode) },
                 onCancelNext = { cancelCountdown(true) },
                 onAdjustBrightness = { f -> val nb = f.coerceIn(0.02f, 1f); window.attributes = window.attributes.apply { screenBrightness = nb }; nb },
@@ -132,20 +134,12 @@ class PlayerActivity : AppCompatActivity() {
         playerScope.launch { PluginRepository.loadMediaDetails(this@PlayerActivity, mediaId, false).onSuccess { if (it.episodes.isNotEmpty()) applyQueue(it.episodes) } }
     }
 
-    private fun applyQueue(raw: List<Episode>) {
-        epQueue = raw.groupBy { it.season ?: 1 }.toSortedMap().flatMap { (s, list) ->
-            list.mapIndexed { i, ep -> val n = ep.episode ?: (i + 1); PlayerEpItem(s, n, "S$s E$n", ep.name?.ifBlank { null }, ep.data) }
-        }
-        ui.hasEpisodes = epQueue.size > 1; refreshNextEpisode()
+    private fun applyQueue(raw: List<com.lagradost.cloudstream3.Episode>) {
+        epQueue = PlayerTrackPrefs.toEpisodeItems(raw); ui.hasEpisodes = epQueue.size > 1; refreshNextEpisode()
     }
 
     private fun refreshNextEpisode() {
-        val tag = epLabel
-        if (isOffline || epQueue.isEmpty() || tag.isNullOrBlank()) { nextEp = null; ui.nextEpLabel = null; return }
-        val m = EP_TAG_REGEX.find(tag)
-        val idx = if (m != null) epQueue.indexOfFirst { it.s == m.groupValues[1].toIntOrNull() && it.e == m.groupValues[2].toIntOrNull() }
-        else epQueue.indexOfFirst { it.tag.equals(tag, true) }
-        nextEp = if (idx >= 0) epQueue.getOrNull(idx + 1) else null
+        nextEp = if (isOffline) null else PlayerTrackPrefs.findNextEpisode(epQueue, epLabel)
         ui.nextEpLabel = nextEp?.label; nextDismissed = false; cancelCountdown(false)
     }
 
@@ -201,8 +195,10 @@ class PlayerActivity : AppCompatActivity() {
         if (exoPlayer != null) return
         val url = streamUrl
         if (url.isEmpty()) { Toast.makeText(this, "No stream URL", Toast.LENGTH_SHORT).show(); finish(); return }
+        audioPrefDone = false; subPrefDone = false
 
-        val player = PlayerTrackDialogs.createExoPlayer(this, intent.getStringExtra(EXTRA_USER_AGENT), intent.getStringExtra(EXTRA_REFERER))
+        val player = PlayerTrackPrefs.createExoPlayer(this, intent.getStringExtra(EXTRA_USER_AGENT), intent.getStringExtra(EXTRA_REFERER))
+        PlayerTrackPrefs.applyInitialHints(this, player)
         val hls = url.contains(".m3u8", true) || (!isOffline && url.contains("m3u8", true))
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(st: Int) {
@@ -217,20 +213,26 @@ class PlayerActivity : AppCompatActivity() {
                 if (!playing && player.playbackState == Player.STATE_READY) saveProgress(player, false)
                 if (playing) refreshQualityChip()
             }
-            override fun onTracksChanged(tracks: Tracks) { refreshQualityChip() }
+            override fun onTracksChanged(tracks: Tracks) {
+                refreshQualityChip()
+                if (!audioPrefDone || !subPrefDone) {
+                    val (a, s) = PlayerTrackPrefs.applyOnTracksReady(this@PlayerActivity, player, tracks, audioPrefDone, subPrefDone)
+                    audioPrefDone = a; subPrefDone = s
+                }
+            }
             override fun onVideoSizeChanged(sz: VideoSize) {
                 refreshQualityChip()
                 if (isOffline && sz.height > 0 && mediaId != 0) DownloadStore.updateQualityLabel(this@PlayerActivity, mediaId, epLabel, sz.height)
             }
             override fun onPlayerError(err: PlaybackException) {
                 val cErr = err.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED || err.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
-                if (!isOffline && !hls && !triedHls && cErr) { triedHls = true; player.setMediaItem(PlayerTrackDialogs.buildMediaItem(this@PlayerActivity, url, true, isOffline)); player.prepare(); player.play(); return }
+                if (!isOffline && !hls && !triedHls && cErr) { triedHls = true; player.setMediaItem(PlayerTrackPrefs.buildMediaItem(this@PlayerActivity, url, true, isOffline)); player.prepare(); player.play(); return }
                 ui.isBuffering = false
                 Toast.makeText(this@PlayerActivity, "Playback error: ${err.errorCodeName}", Toast.LENGTH_LONG).show()
             }
         })
 
-        player.setMediaItem(PlayerTrackDialogs.buildMediaItem(this, url, hls, isOffline))
+        player.setMediaItem(PlayerTrackPrefs.buildMediaItem(this, url, hls, isOffline))
         player.setPlaybackSpeed(currentSpeed); binding.playerView.resizeMode = resizeModes[resizeIdx]
         player.playWhenReady = playReady; player.seekTo(playPos); player.prepare()
         binding.playerView.player = player; exoPlayer = player
@@ -262,18 +264,12 @@ class PlayerActivity : AppCompatActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    private fun hideSystemUi() {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowInsetsControllerCompat(window, window.decorView).apply { hide(WindowInsetsCompat.Type.systemBars()); systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
-    }
-
     companion object {
         const val EXTRA_TITLE = "extra_title"; const val EXTRA_STREAM_URL = "extra_stream_url"
         const val EXTRA_USER_AGENT = "extra_user_agent"; const val EXTRA_REFERER = "extra_referer"
         const val EXTRA_MEDIA_ID = "extra_media_id"; const val EXTRA_EPISODE_LABEL = "extra_episode_label"
         const val EXTRA_POSTER_URL = "extra_poster_url"; const val EXTRA_IS_SERIES = "extra_is_series"
         const val EXTRA_RESUME_MS = "extra_resume_ms"
-        private val EP_TAG_REGEX = Regex("S(\\d+)\\s*E(\\d+)", RegexOption.IGNORE_CASE)
         private val EP_SUFFIX_REGEX = Regex("\\s*S\\d+\\s*E\\d+.*$", RegexOption.IGNORE_CASE)
         private const val SEEK_MS = 10_000L
 
