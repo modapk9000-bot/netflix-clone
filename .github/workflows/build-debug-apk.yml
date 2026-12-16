@@ -22,6 +22,60 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
+      - name: Restore fixed Nightflix debug keystore
+        run: |
+          mkdir -p "$HOME/.android"
+          base64 -d <<'EOF' > "$HOME/.android/debug.keystore"
+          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
+          EOF
+          echo "ANDROID_USER_HOME=$HOME/.android" >> "$GITHUB_ENV"
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
