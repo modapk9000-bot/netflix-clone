@@ -47,6 +47,7 @@ class PlayerProControls(
 
     var isLocked = false; private set
     var currentSpeed = 1.0f; private set
+    private var manualQualityLabel: String? = null
     private var resizeIdx = 0; private var tapSec = 0; private var lastTap = 0L
     private var nextLabel: String? = null; private var nextDismissed = false
     private var cdSec = 0; private var cdRunning = false
@@ -90,7 +91,12 @@ class PlayerProControls(
         }
         fun add(v: View) { barRow.addView(v, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(2), 0, dp(2), 0) }) }
 
-        qualityBtn = chip("Quality") { PlayerTrackDialogs.showQuality(act, getPlayer()) { lbl, msg -> qualityBtn.text = lbl; showHud(msg) } }
+        qualityBtn = chip("Quality") {
+            PlayerTrackDialogs.showQuality(act, getPlayer()) { lbl, msg ->
+                manualQualityLabel = if (lbl == "Auto") null else lbl
+                qualityBtn.text = lbl; showHud(msg)
+            }
+        }
         speedBtn = chip("1.0x") { PlayerTrackDialogs.showSpeed(act, getPlayer(), currentSpeed) { sp, lbl -> currentSpeed = sp; speedBtn.text = lbl; showHud("Speed $lbl") } }
         resizeBtn = chip("Fit") { cycleResize() }
         nextChip = chip("Next Ep »") { cancelNextCountdown(false); onNextEpisode() }.apply { visibility = View.GONE; background = pill(0xDDE50914.toInt(), 0x44FFFFFF, 16) }
@@ -113,8 +119,35 @@ class PlayerProControls(
 
         buildNextCard(root)
         playerView.setShowSubtitleButton(false)
-        playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { vis -> val s = if (isLocked) View.GONE else vis; titleBar.visibility = s; proBarScroll.visibility = s })
+        playerView.controllerHideOnTouch = false
+        playerView.controllerShowTimeoutMs = 3500
+        hideDefaultGear()
+        syncOverlayVisibility(if (playerView.isControllerFullyVisible) View.VISIBLE else View.GONE)
+
+        playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { vis ->
+            hideDefaultGear()
+            syncOverlayVisibility(vis)
+        })
         setupGestures(); handler.postDelayed(creditsWatcher, 1000L)
+    }
+
+    private fun hideDefaultGear() {
+        listOf("exo_settings", "exo_overflow_show", "exo_subtitle").forEach { name ->
+            val id = act.resources.getIdentifier(name, "id", act.packageName)
+            if (id != 0) playerView.findViewById<View>(id)?.visibility = View.GONE
+        }
+    }
+
+    fun syncOverlayVisibility(vis: Int) {
+        val target = if (isLocked) View.GONE else if (vis == View.VISIBLE) View.VISIBLE else View.GONE
+        titleBar.visibility = target
+        proBarScroll.visibility = target
+    }
+
+    fun refreshQualityLabel() {
+        if (!::qualityBtn.isInitialized) return
+        val h = PlayerTrackDialogs.activeVideoHeight(getPlayer())
+        qualityBtn.text = manualQualityLabel ?: if (h > 0) "${h}p" else "Quality"
     }
 
     private fun buildNextCard(root: FrameLayout) {
@@ -137,14 +170,14 @@ class PlayerProControls(
     }
 
     fun cancelNextCountdown(dismiss: Boolean) { cdRunning = false; handler.removeCallbacks(cdTick); if (::nextCard.isInitialized) nextCard.visibility = View.GONE; if (dismiss) nextDismissed = true }
-    fun applyToPlayer(p: ExoPlayer) { p.setPlaybackSpeed(currentSpeed); playerView.resizeMode = resizeModes[resizeIdx] }
+    fun applyToPlayer(p: ExoPlayer) { p.setPlaybackSpeed(currentSpeed); playerView.resizeMode = resizeModes[resizeIdx]; hideDefaultGear() }
     fun showHud(msg: String, ms: Long = 900L) { hudText.text = msg; hudText.visibility = View.VISIBLE; handler.removeCallbacks(hideHud); if (ms > 0L) handler.postDelayed(hideHud, ms) }
     fun showUnlockPill() { unlockBtn.visibility = View.VISIBLE; handler.removeCallbacks(hideUnlock); handler.postDelayed(hideUnlock, 3000L) }
     fun destroy() { cdRunning = false; handler.removeCallbacksAndMessages(null) }
 
     private fun setLocked(lock: Boolean) {
         isLocked = lock; playerView.useController = !lock
-        if (lock) { playerView.hideController(); titleBar.visibility = View.GONE; proBarScroll.visibility = View.GONE; nextCard.visibility = View.GONE; showUnlockPill() }
+        if (lock) { playerView.hideController(); syncOverlayVisibility(View.GONE); nextCard.visibility = View.GONE; showUnlockPill() }
         else { handler.removeCallbacks(hideUnlock); unlockBtn.visibility = View.GONE; playerView.showController(); showHud("Unlocked", 900L) }
     }
 
@@ -155,7 +188,15 @@ class PlayerProControls(
         var dx0 = 0f; var dy0 = 0f; var mode = 0; var sBr = 0.5f; var sVol = 0; var sPos = 0L; var seekTo = -1L
 
         val det = GestureDetector(act, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onSingleTapConfirmed(e: MotionEvent): Boolean { if (isLocked) showUnlockPill() else if (playerView.isControllerFullyVisible) playerView.hideController() else playerView.showController(); return true }
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (isLocked) showUnlockPill()
+                else if (playerView.isControllerFullyVisible || titleBar.visibility == View.VISIBLE) {
+                    playerView.hideController(); syncOverlayVisibility(View.GONE)
+                } else {
+                    playerView.showController(); syncOverlayVisibility(View.VISIBLE)
+                }
+                return true
+            }
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 if (isLocked) return true; val p = getPlayer() ?: return true
                 val fwd = e.x >= playerView.width / 2f; val dur = p.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
