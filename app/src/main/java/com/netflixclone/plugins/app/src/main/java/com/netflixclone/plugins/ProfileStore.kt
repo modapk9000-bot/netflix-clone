@@ -1,9 +1,12 @@
 package com.netflixclone.plugins
 
-import android.app.AlertDialog
 import android.content.Context
 import android.content.res.Configuration
-import android.widget.EditText
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.net.Uri
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -22,6 +25,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
@@ -33,11 +37,21 @@ import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 
-data class UserProfile(val id: String, val name: String, val colorIdx: Int, val isKids: Boolean = false)
+data class UserProfile(
+    val id: String,
+    val name: String,
+    val colorIdx: Int,
+    val isKids: Boolean = false,
+    val imagePath: String? = null
+)
 
 object ProfileStore {
     private const val PREFS = "netflix_profiles_v4"
+    private val bitmapCache = ConcurrentHashMap<String, ImageBitmap>()
 
     val AVATARS = listOf(
         Color(0xFF2B88D8) to Color(0xFF104B8F), Color(0xFFE50914) to Color(0xFF8E000A),
@@ -53,6 +67,7 @@ object ProfileStore {
         val loaded = decode(p.getString("profiles", null)).ifEmpty {
             listOf(UserProfile("1", "Main", 0), UserProfile("2", "Guest", 1), UserProfile("3", "Family", 2), UserProfile("4", "Kids", 3, true)).also { save(ctx, it) }
         }
+        loaded.forEach { it.imagePath?.let(::loadAvatarBitmap) }
         profiles = loaded
         activeProfile = loaded.firstOrNull { it.id == p.getString("active_id", null) } ?: loaded.first()
     }
@@ -62,34 +77,94 @@ object ProfileStore {
         ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("active_id", profile.id).apply()
     }
 
-    fun addProfile(ctx: Context, name: String, colorIdx: Int, isKids: Boolean = false) {
-        val item = UserProfile("p_${System.currentTimeMillis()}", name.trim().ifBlank { "Profile ${profiles.size + 1}" }, colorIdx % AVATARS.size, isKids)
+    fun addProfile(ctx: Context, name: String, colorIdx: Int, isKids: Boolean = false, imagePath: String? = null) {
+        val item = UserProfile("p_${System.currentTimeMillis()}", name.trim().ifBlank { "Profile ${profiles.size + 1}" }, colorIdx % AVATARS.size, isKids, imagePath)
         val next = profiles + item; profiles = next; save(ctx, next); select(ctx, item)
     }
 
-    fun updateProfile(ctx: Context, id: String, name: String, colorIdx: Int) {
+    fun updateProfile(ctx: Context, id: String, name: String, colorIdx: Int, imagePath: String? = null) {
         val idx = colorIdx % AVATARS.size; val clean = name.trim().ifBlank { "Profile" }
-        val next = profiles.map { if (it.id == id) it.copy(name = clean, colorIdx = idx) else it }
+        val next = profiles.map { if (it.id == id) it.copy(name = clean, colorIdx = idx, imagePath = imagePath) else it }
         profiles = next; save(ctx, next); if (activeProfile.id == id) activeProfile = next.first { it.id == id }
     }
 
     fun deleteProfile(ctx: Context, id: String) {
         if (profiles.size <= 1) return
+        profiles.firstOrNull { it.id == id }?.imagePath?.let(::deleteAvatarFile)
         val next = profiles.filterNot { it.id == id }; profiles = next; save(ctx, next)
         if (activeProfile.id == id) select(ctx, next.first())
     }
 
     fun avatarColors(profile: UserProfile) = AVATARS[profile.colorIdx.coerceIn(0, AVATARS.lastIndex)]
 
+    fun loadAvatarBitmap(path: String?): ImageBitmap? {
+        if (path.isNullOrBlank()) return null
+        bitmapCache[path]?.let { return it }
+        val f = File(path).takeIf { it.exists() && it.length() > 0L } ?: return null
+        return runCatching { BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() }.getOrNull()?.also { bitmapCache[path] = it }
+    }
+
+    fun deleteAvatarFile(path: String?) {
+        if (path.isNullOrBlank()) return
+        bitmapCache.remove(path)
+        runCatching { File(path).delete() }
+    }
+
+    suspend fun saveAvatarFromUri(ctx: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val cr = ctx.applicationContext.contentResolver
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+            var sample = 1
+            while (maxDim / (sample * 2) >= 512) sample *= 2
+
+            val raw = cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
+                ?: return@withContext null
+
+            val deg = runCatching {
+                cr.openInputStream(uri)?.use { inp ->
+                    when (ExifInterface(inp).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                        else -> 0f
+                    }
+                } ?: 0f
+            }.getOrDefault(0f)
+
+            val rotated = if (deg != 0f) {
+                val m = Matrix().apply { postRotate(deg) }
+                Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true).also { if (it !== raw) raw.recycle() }
+            } else raw
+
+            val side = minOf(rotated.width, rotated.height)
+            val cropped = Bitmap.createBitmap(rotated, (rotated.width - side) / 2, (rotated.height - side) / 2, side, side)
+            if (cropped !== rotated) rotated.recycle()
+
+            val finalBmp = if (side > 384) Bitmap.createScaledBitmap(cropped, 384, 384, true).also { if (it !== cropped) cropped.recycle() } else cropped
+            val dir = File(ctx.applicationContext.filesDir, "profile_avatars").apply { if (!exists()) mkdirs() }
+            val out = File(dir, "av_${System.currentTimeMillis()}.jpg")
+            FileOutputStream(out).use { finalBmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+            bitmapCache[out.absolutePath] = finalBmp.asImageBitmap()
+            out.absolutePath
+        }.getOrNull()
+    }
+
     private fun save(ctx: Context, list: List<UserProfile>) {
         val arr = JSONArray()
-        list.forEach { arr.put(JSONObject().put("id", it.id).put("n", it.name).put("c", it.colorIdx).put("k", it.isKids)) }
+        list.forEach {
+            arr.put(JSONObject().put("id", it.id).put("n", it.name).put("c", it.colorIdx).put("k", it.isKids).put("img", it.imagePath.orEmpty()))
+        }
         ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("profiles", arr.toString()).apply()
     }
 
     private fun decode(raw: String?): List<UserProfile> = if (raw.isNullOrBlank()) emptyList() else runCatching {
         val arr = JSONArray(raw)
-        List(arr.length()) { i -> val o = arr.getJSONObject(i); UserProfile(o.optString("id", "p$i"), o.optString("n", "Profile"), o.optInt("c", i % AVATARS.size), o.optBoolean("k", false)) }
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            UserProfile(o.optString("id", "p$i"), o.optString("n", "Profile"), o.optInt("c", i % AVATARS.size), o.optBoolean("k", false), o.optString("img").ifBlank { null })
+        }
     }.getOrDefault(emptyList())
 }
 
@@ -99,17 +174,20 @@ private val KIDS_STRIPES = listOf(Color(0xFF43B54A), Color(0xFF91D04F), Color(0x
 fun ProfileAvatarBox(profile: UserProfile, sizeDp: Dp, bordered: Boolean = false, radiusDp: Dp? = null) {
     val (top, bot) = ProfileStore.avatarColors(profile)
     val rad = radiusDp ?: if (sizeDp > 40.dp) 8.dp else if (sizeDp > 26.dp) 6.dp else 5.dp
+    val customBmp = remember(profile.imagePath) { ProfileStore.loadAvatarBitmap(profile.imagePath) }
     Box(
         Modifier.size(sizeDp).clip(RoundedCornerShape(rad)).background(Brush.linearGradient(listOf(top, bot)))
             .border(if (bordered) 2.dp else 0.dp, if (bordered) Color.White else Color.Transparent, RoundedCornerShape(rad)),
         Alignment.Center
     ) {
-        if (profile.isKids) {
-            Row(Modifier.fillMaxSize()) { KIDS_STRIPES.forEach { Box(Modifier.weight(1f).fillMaxHeight().background(it)) } }
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x22000000), Color(0x44000000)))))
-            Text("kids", color = Color.White, fontSize = (sizeDp.value * 0.30f).sp, fontWeight = FontWeight.Black, letterSpacing = (-0.5).sp)
-        } else {
-            Canvas(Modifier.fillMaxSize()) {
+        when {
+            customBmp != null -> Image(customBmp, profile.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            profile.isKids -> {
+                Row(Modifier.fillMaxSize()) { KIDS_STRIPES.forEach { Box(Modifier.weight(1f).fillMaxHeight().background(it)) } }
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x22000000), Color(0x44000000)))))
+                Text("kids", color = Color.White, fontSize = (sizeDp.value * 0.30f).sp, fontWeight = FontWeight.Black, letterSpacing = (-0.5).sp)
+            }
+            else -> Canvas(Modifier.fillMaxSize()) {
                 val w = size.width; val h = size.height
                 drawRect(Brush.verticalGradient(listOf(Color(0x2EFFFFFF), Color.Transparent), 0f, h * 0.45f))
                 drawCircle(Color.White, w * 0.072f, Offset(w * 0.30f, h * 0.37f))
@@ -199,39 +277,48 @@ fun ManageProfilesOverlay(act: FragmentActivity, onClose: () -> Unit) {
     val cfg = LocalConfiguration.current
     val isTv = remember(cfg) { (cfg.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION || cfg.screenWidthDp > cfg.screenHeightDp }
     val avDp = if (isTv) 104.dp else 96.dp; val list = ProfileStore.profiles
+    var editingProfile by remember { mutableStateOf<UserProfile?>(null) }
+    var showEditor by remember { mutableStateOf(false) }
 
-    fun openDialog(ex: UserProfile?) {
-        val inp = EditText(act).apply { setText(ex?.name.orEmpty()); hint = "Profile Name"; setTextColor(android.graphics.Color.WHITE); setHintTextColor(android.graphics.Color.GRAY); setPadding(48, 28, 48, 28) }
-        var ci = ex?.colorIdx ?: (list.size % ProfileStore.AVATARS.size)
-        AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(if (ex == null) "Add Profile" else "Edit Profile").setView(inp)
-            .setPositiveButton("Save") { _, _ -> if (ex == null) ProfileStore.addProfile(act, inp.text.toString(), ci) else ProfileStore.updateProfile(act, ex.id, inp.text.toString(), ci) }
-            .setNeutralButton("Next Color") { _, _ -> ci = (ci + 1) % ProfileStore.AVATARS.size; if (ex != null) ProfileStore.updateProfile(act, ex.id, inp.text.toString().ifBlank { ex.name }, ci) else ProfileStore.addProfile(act, inp.text.toString(), ci) }
-            .setNegativeButton(if (ex != null && list.size > 1) "Delete" else "Cancel") { _, _ -> if (ex != null && list.size > 1) ProfileStore.deleteProfile(act, ex.id) }.show()
-    }
-
-    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(38.dp).clip(CircleShape).clickable(onClick = onClose), Alignment.Center) { Icon(Icons.Filled.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(22.dp)) }
-            Spacer(Modifier.width(10.dp)); Text("Manage Profiles", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.weight(0.45f))
-        LazyVerticalGrid(GridCells.Fixed(if (isTv) 4 else 2), Modifier.widthIn(max = if (isTv) 620.dp else 284.dp), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(24.dp), contentPadding = PaddingValues(10.dp)) {
-            items(list, key = { it.id }) { prof ->
-                var f by remember { mutableStateOf(false) }
-                Column(Modifier.graphicsLayer { val s = if (f) 1.07f else 1f; scaleX = s; scaleY = s }.onFocusChanged { f = it.isFocused }.clickable { openDialog(prof) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box { ProfileAvatarBox(prof, avDp, bordered = f); Box(Modifier.matchParentSize().clip(RoundedCornerShape(8.dp)).background(Color(0x4D000000))); Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(28.dp).clip(CircleShape).background(Color(0xCC14141C)).border(1.dp, Color(0x66FFFFFF), CircleShape), Alignment.Center) { Icon(Icons.Filled.Edit, "Edit", tint = Color.White, modifier = Modifier.size(15.dp)) } }
-                    Spacer(Modifier.height(8.dp)); Text(prof.name, color = Color(0xFFE6E6EE), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(38.dp).clip(CircleShape).clickable(onClick = onClose), Alignment.Center) { Icon(Icons.Filled.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(22.dp)) }
+                Spacer(Modifier.width(10.dp)); Text("Manage Profiles", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.weight(0.45f))
+            LazyVerticalGrid(GridCells.Fixed(if (isTv) 4 else 2), Modifier.widthIn(max = if (isTv) 620.dp else 284.dp), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(24.dp), contentPadding = PaddingValues(10.dp)) {
+                items(list, key = { it.id }) { prof ->
+                    var f by remember { mutableStateOf(false) }
+                    Column(Modifier.graphicsLayer { val s = if (f) 1.07f else 1f; scaleX = s; scaleY = s }.onFocusChanged { f = it.isFocused }.clickable { editingProfile = prof; showEditor = true }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box {
+                            ProfileAvatarBox(prof, avDp, bordered = f)
+                            Box(Modifier.matchParentSize().clip(RoundedCornerShape(8.dp)).background(Color(0x4D000000)))
+                            Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(28.dp).clip(CircleShape).background(Color(0xCC14141C)).border(1.dp, Color(0x66FFFFFF), CircleShape), Alignment.Center) { Icon(Icons.Filled.Edit, "Edit", tint = Color.White, modifier = Modifier.size(15.dp)) }
+                        }
+                        Spacer(Modifier.height(8.dp)); Text(prof.name, color = Color(0xFFE6E6EE), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (list.size < 5) item(key = "add_prof") {
+                    var f by remember { mutableStateOf(false) }
+                    Column(Modifier.graphicsLayer { val s = if (f) 1.07f else 1f; scaleX = s; scaleY = s }.onFocusChanged { f = it.isFocused }.clickable { editingProfile = null; showEditor = true }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(avDp).clip(RoundedCornerShape(8.dp)).border(if (f) 2.dp else 1.5.dp, if (f) Color.White else Color(0xFF424242), RoundedCornerShape(8.dp)), Alignment.Center) { Icon(Icons.Filled.Add, "Add Profile", tint = Color.White, modifier = Modifier.size(40.dp)) }
+                        Spacer(Modifier.height(8.dp)); Text("Add Profile", color = Color(0xFFE6E6EE), fontSize = 15.sp)
+                    }
                 }
             }
-            if (list.size < 5) item(key = "add_prof") {
-                var f by remember { mutableStateOf(false) }
-                Column(Modifier.graphicsLayer { val s = if (f) 1.07f else 1f; scaleX = s; scaleY = s }.onFocusChanged { f = it.isFocused }.clickable { openDialog(null) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(avDp).clip(RoundedCornerShape(8.dp)).border(if (f) 2.dp else 1.5.dp, if (f) Color.White else Color(0xFF424242), RoundedCornerShape(8.dp)), Alignment.Center) { Icon(Icons.Filled.Add, "Add Profile", tint = Color.White, modifier = Modifier.size(40.dp)) }
-                    Spacer(Modifier.height(8.dp)); Text("Add Profile", color = Color(0xFFE6E6EE), fontSize = 15.sp)
-                }
-            }
+            Spacer(Modifier.weight(1f))
         }
-        Spacer(Modifier.weight(1f))
+
+        if (showEditor) {
+            ProfileEditorDialog(
+                ctx = act,
+                existing = editingProfile,
+                canDelete = list.size > 1,
+                defaultColorIdx = list.size,
+                onDismiss = { showEditor = false },
+                onSaved = { showEditor = false }
+            )
+        }
     }
 }
