@@ -89,6 +89,14 @@ object DownloadStore {
     fun isDownloaded(ctx: Context, mediaId: Int, episodeLabel: String? = null): Boolean =
         getState(ctx, mediaId, episodeLabel).first == DownloadState.COMPLETED
 
+    fun updateQualityLabel(ctx: Context, mediaId: Int, episodeLabel: String?, height: Int) {
+        if (mediaId == 0 || height <= 0) return
+        val k = makeKey(mediaId, episodeLabel); val lbl = "${height}p"
+        val all = getAll(ctx); val ex = all.firstOrNull { it.key == k } ?: return
+        if (ex.qualityLabel == lbl) return
+        upsert(ctx.applicationContext, ex.copy(qualityLabel = lbl))
+    }
+
     fun getLocalSubtitles(ctx: Context, playUri: String): List<Pair<String, String>> {
         if (!playUri.startsWith("file://", true)) return emptyList()
         val path = Uri.parse(playUri).path ?: return emptyList()
