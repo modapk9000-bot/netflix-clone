@@ -52,6 +52,8 @@ internal class PlayerUiState {
     var interactionTick by mutableStateOf(0)
     var isLocked by mutableStateOf(false)
     var showUnlockPill by mutableStateOf(false)
+    var inPipMode by mutableStateOf(false)
+    var canPip by mutableStateOf(false)
     var qualityLabel by mutableStateOf("HD")
     var speedLabel by mutableStateOf("1.0x")
     var resizeLabel by mutableStateOf("Fit")
@@ -62,12 +64,12 @@ internal class PlayerUiState {
     var hudText by mutableStateOf<String?>(null)
     var hudTick by mutableStateOf(0)
     var hudSticky by mutableStateOf(false)
-    var sideMeterType by mutableStateOf(0) // 0=none, 1=brightness, 2=volume
+    var sideMeterType by mutableStateOf(0)
     var sideMeterValue by mutableStateOf(0.5f)
-    var doubleTapSide by mutableStateOf(0) // -1=left, 1=right
+    var doubleTapSide by mutableStateOf(0)
     var doubleTapSec by mutableStateOf(0)
 
-    fun pingControls(show: Boolean = true) { controlsVisible = show && !isLocked; interactionTick++ }
+    fun pingControls(show: Boolean = true) { controlsVisible = show && !isLocked && !inPipMode; interactionTick++ }
     fun showHud(msg: String, sticky: Boolean = false) { hudText = msg; hudSticky = sticky; hudTick++ }
 }
 
@@ -78,6 +80,7 @@ internal fun NetflixPlayerOverlay(
     onTogglePlay: () -> Unit,
     onSeekBy: (Long) -> Unit,
     onSeekTo: (Long) -> Unit,
+    onEnterPip: () -> Unit,
     onOpenQuality: () -> Unit,
     onCycleResize: () -> Unit,
     onOpenSpeed: () -> Unit,
@@ -90,6 +93,8 @@ internal fun NetflixPlayerOverlay(
     getStartBrightness: () -> Float,
     getStartVolume: () -> Float
 ) {
+    if (st.inPipMode) return
+
     var boxW by remember { mutableStateOf(1f) }
     var boxH by remember { mutableStateOf(1f) }
     var scrubbing by remember { mutableStateOf(false) }
@@ -128,14 +133,11 @@ internal fun NetflixPlayerOverlay(
                 )
             }
             .pointerInput(st.isLocked, st.durationMs) {
-                var mode = 0 // 1=brightness, 2=volume, 3=seek
+                var mode = 0
                 var startX = 0f; var dxSum = 0f; var dySum = 0f
                 var startVal = 0.5f; var basePos = 0L; var targetPos = 0L
                 detectDragGestures(
-                    onDragStart = { off ->
-                        mode = 0; startX = off.x; dxSum = 0f; dySum = 0f
-                        basePos = st.positionMs; targetPos = basePos
-                    },
+                    onDragStart = { off -> mode = 0; startX = off.x; dxSum = 0f; dySum = 0f; basePos = st.positionMs; targetPos = basePos },
                     onDrag = { _, drag ->
                         if (st.isLocked) return@detectDragGestures
                         dxSum += drag.x; dySum += drag.y
@@ -189,6 +191,7 @@ internal fun NetflixPlayerOverlay(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (st.canPip) PlayerPipPill { onEnterPip() }
                         PlayerTopPill(st.qualityLabel) { st.pingControls(); onOpenQuality() }
                         PlayerTopPill(st.resizeLabel) { st.pingControls(); onCycleResize() }
                     }
@@ -278,13 +281,12 @@ internal fun NetflixPlayerOverlay(
 
         if (st.showNextCard && !st.isLocked && st.nextEpLabel != null) {
             UpNextOverlayCard(
-                label = st.nextEpLabel.orEmpty(),
-                countdown = st.nextCountdown,
+                label = st.nextEpLabel.orEmpty(), countdown = st.nextCountdown,
                 bottomPaddingDp = if (st.controlsVisible) 92 else 26,
                 modifier = Modifier.align(Alignment.BottomEnd),
-                onNext = onNextEpisode,
-                onCancel = onCancelNext
+                onNext = onNextEpisode, onCancel = onCancelNext
             )
         }
     }
 }
+
