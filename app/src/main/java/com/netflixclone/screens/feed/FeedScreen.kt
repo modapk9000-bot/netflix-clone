@@ -86,7 +86,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
 
     var providers by remember { mutableStateOf(activeProvNames()) }
     var selProv by remember { mutableStateOf(pm.getSelectedProviderName()) }
-    var bootstrapping by remember { mutableStateOf(providers.isEmpty()) }
+    var bootstrapping by remember { mutableStateOf(NetflixBootstrapper.needsBootstrap(act)) }
     var filter by remember { mutableStateOf<String?>(null) }
     var showCats by remember { mutableStateOf(false) }
     val activeProfileId = ProfileStore.activeProfile.id
@@ -160,14 +160,14 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
 
     LaunchedEffect(Unit) {
         PluginRepository.init(act)
-        if (providers.isEmpty()) {
+        if (NetflixBootstrapper.needsBootstrap(act)) {
             bootstrapping = true
             NetflixBootstrapper.ensureNetflixReady(act)
             val np = activeProvNames()
             val cur = pm.getSelectedProviderName()
             providers = np
             selProv = cur
-            if (np.isNotEmpty()) loadProv(cur)
+            if (np.isNotEmpty()) loadProv(cur, force = true)
             bootstrapping = false
         } else if (!hasPlugin && !isLoading) {
             loadProv(selProv)
