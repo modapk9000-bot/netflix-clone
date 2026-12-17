@@ -17,39 +17,93 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 object NetflixBootstrapper {
-    private const val FALLBACK_REPO = "https://raw.githubusercontent.com/RVRBEAST76/allforu-repo/builds/repo.json"
+    private const val CNC_REPO_URL = "https://raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/builds/CNC.json"
+    private const val CNC_REPO_ALT = "https://raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/refs/heads/builds/CNC.json"
+    private const val BOOT_PREFS = "nightflix_bootstrap_v2"
+    private const val KEY_MIGRATED = "migrated_cncverse_v1"
     private val lock = Mutex()
+
+    fun needsBootstrap(context: Context): Boolean {
+        val ctx = context.applicationContext
+        val pm = PluginManager.getInstance(ctx)
+        val done = ctx.getSharedPreferences(BOOT_PREFS, Context.MODE_PRIVATE).getBoolean(KEY_MIGRATED, false)
+        return !done || pm.getInstalledPlugins().none { it.enabled && !it.isUtility }
+    }
 
     suspend fun ensureNetflixReady(context: Context): Boolean = withContext(Dispatchers.IO) {
         val ctx = context.applicationContext
         lock.withLock {
             val pm = PluginManager.getInstance(ctx)
-            if (pm.getInstalledPlugins().isNotEmpty()) {
-                val nf = pm.getInstalledPlugins().firstOrNull { it.name.equals("Netflix", true) }
-                if (nf != null) { if (!nf.enabled) pm.setPluginEnabled(nf.id, true); if (pm.getSelectedProviderName().isNullOrBlank()) pm.setSelectedProviderName(nf.name) }
-                return@withLock pm.getInstalledPlugins().any { it.enabled && !it.isUtility }
+            val bp = ctx.getSharedPreferences(BOOT_PREFS, Context.MODE_PRIVATE)
+            val alreadyMigrated = bp.getBoolean(KEY_MIGRATED, false)
+
+            // 1. One-time cleanup of legacy AllOtt repo & plugins
+            if (!alreadyMigrated) {
+                pm.getSavedRepos().filter {
+                    it.url.contains("allforu-repo", true) || it.url.contains("rvrbeast", true) || it.name.contains("allott", true)
+                }.forEach { pm.removeRepo(it.url) }
+
+                pm.getInstalledPlugins().filter {
+                    it.sourceUrl.contains("allforu-repo", true) || it.sourceUrl.contains("rvrbeast", true) || it.sourceUrl.contains("allott", true)
+                }.forEach { pm.removePlugin(it.id) }
             }
-            var ok = false
+
+            // 2. If CNCVerse / Netflix provider already installed, activate it without re-downloading
+            val existing = pm.getInstalledPlugins()
+            val existingNf = existing.firstOrNull { it.name.equals("Netflix", true) }
+                ?: existing.firstOrNull { it.name.contains("netflix", true) && !it.isUtility }
+            if (existingNf != null && existing.any { it.sourceUrl.contains("nivincnc", true) || it.sourceUrl.contains("cncverse", true) }) {
+                if (!existingNf.enabled) pm.setPluginEnabled(existingNf.id, true)
+                if (!alreadyMigrated || pm.getSelectedProviderName().isNullOrBlank()) pm.setSelectedProviderName(existingNf.name)
+                bp.edit().putBoolean(KEY_MIGRATED, true).apply()
+                return@withLock true
+            }
+
+            if (alreadyMigrated && existing.any { it.enabled && !it.isUtility }) {
+                if (existingNf != null && pm.getSelectedProviderName().isNullOrBlank()) pm.setSelectedProviderName(existingNf.name)
+                return@withLock true
+            }
+
+            // 3. Install built-in asset .cs3 (if bundled) or fetch CNCVerse -> "CNC Verse" plugin
+            var newlyInstalled: List<InstalledPlugin> = emptyList()
             val assetCs3 = runCatching { ctx.assets.list("")?.firstOrNull { it.endsWith(".cs3", true) } }.getOrNull()
             if (assetCs3 != null) {
-                ok = runCatching {
+                newlyInstalled = runCatching {
                     val out = File(ctx.cacheDir, "builtin_netflix.cs3")
                     ctx.assets.open(assetCs3).use { inp -> out.outputStream().use { inp.copyTo(it) } }
-                    pm.installFromUri(Uri.fromFile(out)).isSuccess
-                }.getOrDefault(false)
+                    pm.installFromUri(Uri.fromFile(out)).getOrDefault(emptyList())
+                }.getOrDefault(emptyList())
             }
-            if (!ok) {
-                val target = withTimeoutOrNull(14_000L) { pm.fetchRepoPlugins(FALLBACK_REPO) }?.getOrNull()?.firstOrNull { it.name.contains("allott", true) || it.name.contains("netflix", true) }
-                if (target != null) ok = withTimeoutOrNull(20_000L) { pm.installSinglePluginFromUrl(target.url) }?.isSuccess == true
-            }
-            if (ok) {
-                val all = pm.getInstalledPlugins()
-                all.firstOrNull { it.name.equals("Netflix", true) }?.let { nf ->
-                    all.forEach { if (!it.name.equals("Netflix", true)) pm.setPluginEnabled(it.id, false) }
-                    pm.setPluginEnabled(nf.id, true); pm.setSelectedProviderName(nf.name)
+
+            if (newlyInstalled.isEmpty()) {
+                val items = withTimeoutOrNull(14_000L) { pm.fetchRepoPlugins(CNC_REPO_URL) }?.getOrNull()
+                    ?: withTimeoutOrNull(14_000L) { pm.fetchRepoPlugins(CNC_REPO_ALT) }?.getOrNull()
+                    ?: emptyList()
+                val target = items.firstOrNull { it.name.equals("CNC Verse", true) }
+                    ?: items.firstOrNull { it.name.contains("cnc verse", true) && !it.name.contains("mobile", true) }
+                    ?: items.firstOrNull { it.name.contains("netflix", true) }
+                if (target != null) {
+                    newlyInstalled = withTimeoutOrNull(24_000L) { pm.installSinglePluginFromUrl(target.url) }?.getOrDefault(emptyList()) ?: emptyList()
                 }
             }
-            pm.getInstalledPlugins().any { it.enabled && !it.isUtility }
+
+            if (newlyInstalled.isNotEmpty()) {
+                val nf = newlyInstalled.firstOrNull { it.name.equals("Netflix", true) }
+                    ?: newlyInstalled.firstOrNull { it.name.contains("netflix", true) && !it.isUtility }
+                    ?: newlyInstalled.firstOrNull { !it.isUtility }
+                if (nf != null) {
+                    newlyInstalled.forEach { p -> if (p.id != nf.id && !p.isUtility) pm.setPluginEnabled(p.id, false) }
+                    pm.setPluginEnabled(nf.id, true)
+                    pm.setSelectedProviderName(nf.name)
+                }
+                bp.edit().putBoolean(KEY_MIGRATED, true).apply()
+                return@withLock true
+            }
+
+            // Fallback: if user already has other working plugins, mark migrated so we don't block startup
+            val hasAny = pm.getInstalledPlugins().any { it.enabled && !it.isUtility }
+            if (hasAny) bp.edit().putBoolean(KEY_MIGRATED, true).apply()
+            hasAny
         }
     }
 }
@@ -205,3 +259,4 @@ object DownloadStore {
         }
     }.getOrDefault(emptyList())
 }
+
