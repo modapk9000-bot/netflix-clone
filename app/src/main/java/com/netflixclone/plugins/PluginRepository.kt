@@ -36,6 +36,7 @@ object PluginRepository {
     @Volatile var lastPluginError: String? = null
     @Volatile private var lastProv: String? = null
     @Volatile var lastStreamHeaders: Map<String, String> = emptyMap()
+    @Volatile var lastVideoInterceptor: okhttp3.Interceptor? = null
     @Volatile var lastSubtitles: List<SubtitleFile> = emptyList()
     var metaVersion by mutableStateOf(0); private set
 
@@ -64,12 +65,13 @@ object PluginRepository {
     }
 
     fun preWarmCatalog(context: Context) {
-        val ctx = context.applicationContext; init(ctx)
+        init(context); val ctx = context.applicationContext
         if (!preWarmed.compareAndSet(false, true)) return
         scope.launch { runCatching { NetflixBootstrapper.ensureNetflixReady(ctx); fetchHomeRows(ctx) } }
     }
 
     fun clearCrashState(context: Context) { context.applicationContext.getSharedPreferences(CRASH_PREFS, 0).edit().clear().apply(); lastPluginError = null }
+    fun clearHomeCache() { homeCache.clear(); lastPluginError = null }
     fun isPluginMedia(mediaId: Int) = mediaCache.containsKey(mediaId)
     fun getCachedItem(mediaId: Int) = mediaCache[mediaId]
     fun getCachedDetails(mediaId: Int) = detailsCache[mediaId]
@@ -213,7 +215,7 @@ object PluginRepository {
             }
             val ok = links.filter { it.url.startsWith("http", true) && it.type != ExtractorLinkType.TORRENT && it.type != ExtractorLinkType.MAGNET && !it.url.endsWith(".torrent", true) }.distinctBy { it.url }.sortedByDescending { it.quality }
             if (ok.isEmpty()) return@withContext Result.failure(IllegalStateException("No stream"))
-            val f = ok.first(); lastStreamHeaders = buildMap { putAll(f.headers); if (f.referer.isNotBlank() && !containsKey("Referer")) put("Referer", f.referer) }
+            val f = ok.first(); lastStreamHeaders = buildMap { putAll(f.headers); if (f.referer.isNotBlank() && !containsKey("Referer")) put("Referer", f.referer) }; lastVideoInterceptor = runCatching { api.getVideoInterceptor(f) }.getOrNull()
             Result.success(ok)
         } catch (t: Throwable) { Result.failure(IllegalStateException((t.cause ?: t).message ?: "Stream error")) }
     }
