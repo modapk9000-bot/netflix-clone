@@ -17,93 +17,101 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 object NetflixBootstrapper {
-    private const val CNC_REPO_URL = "https://raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/builds/CNC.json"
-    private const val CNC_REPO_ALT = "https://raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/refs/heads/builds/CNC.json"
-    private const val BOOT_PREFS = "nightflix_bootstrap_v2"
-    private const val KEY_MIGRATED = "migrated_cncverse_v1"
+    private const val PREFS = "nightflix_bootstrap_v2"
+    private const val KEY_MIGRATED_DESI_OTT = "migrated_desi_ottsource_v1"
+    private const val DESI_REPO = "https://raw.githubusercontent.com/Faisal0786/Desi/main/repo.json"
+    private const val OTTSOURCE_DIRECT = "https://raw.githubusercontent.com/nilofarwitch-ux/CSX/builds/Ott.cs3"
+    private const val OTTSOURCE_MIRROR = "https://raw.githubusercontent.com/Faisal0786/Desi/main/OttSource.cs3"
     private val lock = Mutex()
 
-    fun needsBootstrap(context: Context): Boolean {
-        val ctx = context.applicationContext
-        val pm = PluginManager.getInstance(ctx)
-        val done = ctx.getSharedPreferences(BOOT_PREFS, Context.MODE_PRIVATE).getBoolean(KEY_MIGRATED, false)
-        return !done || pm.getInstalledPlugins().none { it.enabled && !it.isUtility }
-    }
+    fun needsMigration(context: Context): Boolean =
+        !context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_MIGRATED_DESI_OTT, false)
+
+    private fun isOttSourcePlugin(p: InstalledPlugin): Boolean =
+        p.apiClassName?.startsWith("OttSource.", true) == true ||
+            p.className.startsWith("OttSource.", true) ||
+            p.sourceUrl.contains("OttSource", true) ||
+            p.sourceUrl.endsWith("/Ott.cs3", true) ||
+            p.name.equals("Netflix Hindi", true)
+
+    private fun isLegacyBrokenNetflix(p: InstalledPlugin): Boolean =
+        !isOttSourcePlugin(p) && (
+            p.sourceUrl.contains("allforu", true) ||
+                p.sourceUrl.contains("cncverse", true) ||
+                p.sourceUrl.contains("nivincnc", true) ||
+                p.className.contains("cncverse", true) ||
+                p.apiClassName?.contains("cncverse", true) == true ||
+                p.name.equals("Netflix", true)
+            )
+
+    private fun pickNetflixProvider(all: List<InstalledPlugin>): InstalledPlugin? =
+        all.firstOrNull { !it.isUtility && it.apiClassName?.contains("NetflixMirror", true) == true }
+            ?: all.firstOrNull { !it.isUtility && it.name.equals("Netflix Hindi", true) }
+            ?: all.firstOrNull { !it.isUtility && isOttSourcePlugin(it) && it.name.contains("netflix", true) }
+            ?: all.firstOrNull { !it.isUtility && it.name.contains("netflix", true) }
 
     suspend fun ensureNetflixReady(context: Context): Boolean = withContext(Dispatchers.IO) {
         val ctx = context.applicationContext
+        val bPrefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         lock.withLock {
             val pm = PluginManager.getInstance(ctx)
-            val bp = ctx.getSharedPreferences(BOOT_PREFS, Context.MODE_PRIVATE)
-            val alreadyMigrated = bp.getBoolean(KEY_MIGRATED, false)
+            val migrating = !bPrefs.getBoolean(KEY_MIGRATED_DESI_OTT, false)
 
-            // 1. One-time cleanup of legacy AllOtt repo & plugins
-            if (!alreadyMigrated) {
-                pm.getSavedRepos().filter {
-                    it.url.contains("allforu-repo", true) || it.url.contains("rvrbeast", true) || it.name.contains("allott", true)
-                }.forEach { pm.removeRepo(it.url) }
-
-                pm.getInstalledPlugins().filter {
-                    it.sourceUrl.contains("allforu-repo", true) || it.sourceUrl.contains("rvrbeast", true) || it.sourceUrl.contains("allott", true)
-                }.forEach { pm.removePlugin(it.id) }
-            }
-
-            // 2. If CNCVerse / Netflix provider already installed, activate it without re-downloading
-            val existing = pm.getInstalledPlugins()
-            val existingNf = existing.firstOrNull { it.name.equals("Netflix", true) }
-                ?: existing.firstOrNull { it.name.contains("netflix", true) && !it.isUtility }
-            if (existingNf != null && existing.any { it.sourceUrl.contains("nivincnc", true) || it.sourceUrl.contains("cncverse", true) }) {
-                if (!existingNf.enabled) pm.setPluginEnabled(existingNf.id, true)
-                if (!alreadyMigrated || pm.getSelectedProviderName().isNullOrBlank()) pm.setSelectedProviderName(existingNf.name)
-                bp.edit().putBoolean(KEY_MIGRATED, true).apply()
+            if (!migrating && pm.getInstalledPlugins().any { it.enabled && !it.isUtility }) {
+                if (pm.getSelectedProviderName().isNullOrBlank()) {
+                    pickNetflixProvider(pm.getInstalledPlugins())?.let { nf ->
+                        if (!nf.enabled) pm.setPluginEnabled(nf.id, true)
+                        pm.setSelectedProviderName(nf.name)
+                    }
+                }
                 return@withLock true
             }
 
-            if (alreadyMigrated && existing.any { it.enabled && !it.isUtility }) {
-                if (existingNf != null && pm.getSelectedProviderName().isNullOrBlank()) pm.setSelectedProviderName(existingNf.name)
-                return@withLock true
+            if (migrating) {
+                pm.getInstalledPlugins().filter(::isLegacyBrokenNetflix).forEach { pm.removePlugin(it.id) }
             }
 
-            // 3. Install built-in asset .cs3 (if bundled) or fetch CNCVerse -> "CNC Verse" plugin
-            var newlyInstalled: List<InstalledPlugin> = emptyList()
-            val assetCs3 = runCatching { ctx.assets.list("")?.firstOrNull { it.endsWith(".cs3", true) } }.getOrNull()
-            if (assetCs3 != null) {
-                newlyInstalled = runCatching {
-                    val out = File(ctx.cacheDir, "builtin_netflix.cs3")
-                    ctx.assets.open(assetCs3).use { inp -> out.outputStream().use { inp.copyTo(it) } }
-                    pm.installFromUri(Uri.fromFile(out)).getOrDefault(emptyList())
-                }.getOrDefault(emptyList())
-            }
-
-            if (newlyInstalled.isEmpty()) {
-                val items = withTimeoutOrNull(14_000L) { pm.fetchRepoPlugins(CNC_REPO_URL) }?.getOrNull()
-                    ?: withTimeoutOrNull(14_000L) { pm.fetchRepoPlugins(CNC_REPO_ALT) }?.getOrNull()
-                    ?: emptyList()
-                val target = items.firstOrNull { it.name.equals("CNC Verse", true) }
-                    ?: items.firstOrNull { it.name.contains("cnc verse", true) && !it.name.contains("mobile", true) }
-                    ?: items.firstOrNull { it.name.contains("netflix", true) }
-                if (target != null) {
-                    newlyInstalled = withTimeoutOrNull(24_000L) { pm.installSinglePluginFromUrl(target.url) }?.getOrDefault(emptyList()) ?: emptyList()
+            var ok = pickNetflixProvider(pm.getInstalledPlugins().filter(::isOttSourcePlugin)) != null
+            if (!ok) {
+                val assetCs3 = runCatching {
+                    ctx.assets.list("")?.firstOrNull { it.contains("ott", true) && it.endsWith(".cs3", true) }
+                        ?: ctx.assets.list("")?.firstOrNull { it.endsWith(".cs3", true) }
+                }.getOrNull()
+                if (assetCs3 != null) {
+                    ok = runCatching {
+                        val out = File(ctx.cacheDir, "builtin_ottsource.cs3")
+                        ctx.assets.open(assetCs3).use { inp -> out.outputStream().use { inp.copyTo(it) } }
+                        pm.installFromUri(Uri.fromFile(out)).isSuccess
+                    }.getOrDefault(false)
                 }
             }
+            if (!ok) {
+                val repoItems = withTimeoutOrNull(16_000L) { pm.fetchRepoPlugins(DESI_REPO) }?.getOrNull().orEmpty()
+                val target = repoItems.firstOrNull { it.name.equals("OttSource", true) }
+                    ?: repoItems.firstOrNull { it.name.contains("ottsource", true) || it.url.contains("Ott", true) }
+                if (target != null) {
+                    ok = withTimeoutOrNull(22_000L) { pm.installSinglePluginFromUrl(target.url) }?.isSuccess == true
+                }
+            }
+            if (!ok) {
+                ok = withTimeoutOrNull(22_000L) { pm.installSinglePluginFromUrl(OTTSOURCE_MIRROR) }?.isSuccess == true ||
+                    withTimeoutOrNull(22_000L) { pm.installSinglePluginFromUrl(OTTSOURCE_DIRECT) }?.isSuccess == true
+            }
 
-            if (newlyInstalled.isNotEmpty()) {
-                val nf = newlyInstalled.firstOrNull { it.name.equals("Netflix", true) }
-                    ?: newlyInstalled.firstOrNull { it.name.contains("netflix", true) && !it.isUtility }
-                    ?: newlyInstalled.firstOrNull { !it.isUtility }
+            if (ok) {
+                val all = pm.getInstalledPlugins()
+                val nf = pickNetflixProvider(all)
                 if (nf != null) {
-                    newlyInstalled.forEach { p -> if (p.id != nf.id && !p.isUtility) pm.setPluginEnabled(p.id, false) }
+                    all.filter { isOttSourcePlugin(it) && it.id != nf.id }.forEach { pm.setPluginEnabled(it.id, false) }
                     pm.setPluginEnabled(nf.id, true)
                     pm.setSelectedProviderName(nf.name)
                 }
-                bp.edit().putBoolean(KEY_MIGRATED, true).apply()
-                return@withLock true
+                PluginRepository.clearCrashState(ctx)
+                PluginRepository.clearHomeCache()
+                bPrefs.edit().putBoolean(KEY_MIGRATED_DESI_OTT, true).apply()
             }
-
-            // Fallback: if user already has other working plugins, mark migrated so we don't block startup
-            val hasAny = pm.getInstalledPlugins().any { it.enabled && !it.isUtility }
-            if (hasAny) bp.edit().putBoolean(KEY_MIGRATED, true).apply()
-            hasAny
+            pm.getInstalledPlugins().any { it.enabled && !it.isUtility }
         }
     }
 }
@@ -259,4 +267,3 @@ object DownloadStore {
         }
     }.getOrDefault(emptyList())
 }
-
