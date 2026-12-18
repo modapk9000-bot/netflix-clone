@@ -7,10 +7,11 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.netflixclone.plugins.CloudStreamNetwork
 import com.netflixclone.plugins.DownloadStore
 import com.netflixclone.plugins.PluginRepository
 import com.netflixclone.plugins.ProfileStore
@@ -195,9 +196,12 @@ internal object PlayerTrackPrefs {
         val ua = extraUa?.takeIf { it.isNotBlank() } ?: uaKey?.let { hdrs.remove(it) }?.takeIf { it.isNotBlank() }
             ?: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         extraRef?.takeIf { it.isNotBlank() }?.let { hdrs["Referer"] = it }
-        val http = DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
-        if (hdrs.isNotEmpty()) http.setDefaultRequestProperties(hdrs)
-        return ExoPlayer.Builder(act).setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(act, http)))
+
+        val clientBuilder = CloudStreamNetwork.getClient(act).newBuilder()
+        PluginRepository.lastVideoInterceptor?.let { clientBuilder.addInterceptor(it) }
+        val okFactory = OkHttpDataSource.Factory(clientBuilder.build()).setUserAgent(ua)
+        if (hdrs.isNotEmpty()) okFactory.setDefaultRequestProperties(hdrs)
+        return ExoPlayer.Builder(act).setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(act, okFactory)))
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(15000, 30000, 2500, 5000).build()).build()
     }
 
