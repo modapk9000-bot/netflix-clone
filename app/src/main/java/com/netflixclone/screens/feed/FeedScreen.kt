@@ -12,6 +12,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.CircularProgressIndicator
+import androidx.compose.material.ExperimentalMaterialApi
+import androidx.compose.material.pullrefresh.PullRefreshIndicator
+import androidx.compose.material.pullrefresh.pullRefresh
+import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import androidx.compose.material.Icon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -57,6 +61,7 @@ private fun mediaIdOf(m: Media) = when (m) {
     is Media.Person -> m.id
 }
 
+@OptIn(ExperimentalMaterialApi::class)
 @Composable
 fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     val feedList = feedViewModel.feedList.value
@@ -93,6 +98,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     val histVer = WatchHistoryStore.version
     var cwList by remember(activeProfileId, histVer) { mutableStateOf(WatchHistoryStore.getContinueWatching(act)) }
     var myList by remember(activeProfileId, histVer) { mutableStateOf(WatchHistoryStore.getMyList(act)) }
+    var pullRefreshing by remember { mutableStateOf(false) }
     var loadedSig by remember { mutableStateOf<String?>(null) }
     var ambient by remember { mutableStateOf(Color(0xFF28283B)) }
 
@@ -160,16 +166,17 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
 
     LaunchedEffect(Unit) {
         PluginRepository.init(act)
-        val beforeSel = pm.getSelectedProviderName()
-        if (providers.isEmpty()) bootstrapping = true
-        NetflixBootstrapper.ensureNetflixReady(act)
-        val np = activeProvNames()
-        val cur = pm.getSelectedProviderName()
-        providers = np
-        selProv = cur
-        bootstrapping = false
-        if (np.isNotEmpty() && (!hasPlugin || cur != beforeSel)) {
-            loadProv(cur, force = cur != beforeSel)
+        if (providers.isEmpty()) {
+            bootstrapping = true
+            NetflixBootstrapper.ensureNetflixReady(act)
+            val np = activeProvNames()
+            val cur = pm.getSelectedProviderName()
+            providers = np
+            selProv = cur
+            if (np.isNotEmpty()) loadProv(cur)
+            bootstrapping = false
+        } else if (!hasPlugin && !isLoading) {
+            loadProv(selProv)
         }
     }
 
@@ -193,7 +200,8 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
         onDispose { lifecycle.lifecycle.removeObserver(obs) }
     }
 
-    val showLoader = bootstrapping || isLoading || (!hasFetched && !hasPlugin && providers.isNotEmpty())
+    LaunchedEffect(isLoading) { if (!isLoading) pullRefreshing = false }
+    val showLoader = bootstrapping || (isLoading && !hasPlugin) || (!hasFetched && !hasPlugin && providers.isNotEmpty())
     val showError = !showLoader && !hasPlugin
     val items = remember(raw, filter, showLoader, showError) {
         if (showLoader || showError) emptyList()
@@ -239,8 +247,11 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     LaunchedEffect(selProv, filter) { listState.scrollToItem(0) }
     val playFocus = remember { FocusRequester() }
     val padX = if (isTv) 24.dp else 0.dp
+    val pullState = rememberPullRefreshState(refreshing = pullRefreshing, onRefresh = {
+        pullRefreshing = true; PluginRepository.clearCrashState(act); refreshLib(); loadProv(selProv, force = true)
+    })
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize().background(Color.Black).pullRefresh(pullState, enabled = !isTv && !showCats)) {
         when {
             showLoader -> Box(
                 Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF1D1014), Color.Black))),
@@ -275,6 +286,14 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                 }
             }
         }
+
+        PullRefreshIndicator(
+            refreshing = pullRefreshing,
+            state = pullState,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = statusTop + 56.dp),
+            backgroundColor = Color(0xFF16161E),
+            contentColor = Color(0xFFE50914)
+        )
 
         FeedTopBar(
             listState = listState,
@@ -337,4 +356,3 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
         }
     }
 }
-
