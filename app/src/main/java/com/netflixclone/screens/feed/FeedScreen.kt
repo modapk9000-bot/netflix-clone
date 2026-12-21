@@ -86,7 +86,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
 
     var providers by remember { mutableStateOf(activeProvNames()) }
     var selProv by remember { mutableStateOf(pm.getSelectedProviderName()) }
-    var bootstrapping by remember { mutableStateOf(providers.isEmpty() || NetflixBootstrapper.needsMigration(act)) }
+    var bootstrapping by remember { mutableStateOf(providers.isEmpty()) }
     var filter by remember { mutableStateOf<String?>(null) }
     var showCats by remember { mutableStateOf(false) }
     val activeProfileId = ProfileStore.activeProfile.id
@@ -160,17 +160,16 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
 
     LaunchedEffect(Unit) {
         PluginRepository.init(act)
-        if (providers.isEmpty() || NetflixBootstrapper.needsMigration(act)) {
-            bootstrapping = true
-            NetflixBootstrapper.ensureNetflixReady(act)
-            val np = activeProvNames()
-            val cur = pm.getSelectedProviderName()
-            providers = np
-            selProv = cur
-            if (np.isNotEmpty()) loadProv(cur, force = true)
-            bootstrapping = false
-        } else if (!hasPlugin && !isLoading) {
-            loadProv(selProv)
+        val beforeSel = pm.getSelectedProviderName()
+        if (providers.isEmpty()) bootstrapping = true
+        NetflixBootstrapper.ensureNetflixReady(act)
+        val np = activeProvNames()
+        val cur = pm.getSelectedProviderName()
+        providers = np
+        selProv = cur
+        bootstrapping = false
+        if (np.isNotEmpty() && (!hasPlugin || cur != beforeSel)) {
+            loadProv(cur, force = cur != beforeSel)
         }
     }
 
@@ -338,3 +337,4 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
         }
     }
 }
+
