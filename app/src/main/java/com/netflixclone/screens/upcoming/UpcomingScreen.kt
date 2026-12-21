@@ -13,6 +13,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.CircularProgressIndicator
+import androidx.compose.material.ExperimentalMaterialApi
+import androidx.compose.material.pullrefresh.PullRefreshIndicator
+import androidx.compose.material.pullrefresh.pullRefresh
+import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
@@ -48,6 +52,7 @@ import com.netflixclone.plugins.*
 import com.netflixclone.screens.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 
 private data class HotTab(val id: String, val label: String)
@@ -62,6 +67,7 @@ private val HOT_TABS = listOf(
 private val TV_HINTS = listOf("series", "show", "tv", "drama", "korean", "anime", "special", "season", "original", "sitcom", "bingeworthy")
 private val MOV_HINTS = listOf("movie", "film", "bollywood", "hollywood", "blockbuster", "cinema")
 
+@OptIn(ExperimentalMaterialApi::class)
 @Composable
 fun UpcomingScreen() {
     val act = LocalContext.current as FragmentActivity
@@ -71,12 +77,19 @@ fun UpcomingScreen() {
     val density = LocalDensity.current
     val statusTop = remember(isTv, density) { if (isTv) 8.dp else { val id = act.resources.getIdentifier("status_bar_height", "dimen", "android"); with(density) { if (id > 0) act.resources.getDimensionPixelSize(id).toDp() else 28.dp } } }
 
+    val scope = rememberCoroutineScope()
     val tabTick = TabSignals.newHotTick
+    val histVer = WatchHistoryStore.version
+    val profileId = ProfileStore.activeProfile.id
     var activeTab by remember { mutableStateOf(HOT_TABS.first().id) }
     var rows by remember { mutableStateOf<List<FeedItem.HorizontalList>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    var listVer by remember { mutableStateOf(0) }
+    var refreshing by remember { mutableStateOf(false) }
+    var listVer by remember(histVer, profileId) { mutableStateOf(histVer) }
     val listState = rememberLazyListState()
+    val pullState = rememberPullRefreshState(refreshing, {
+        refreshing = true; scope.launch { PluginRepository.init(act); rows = PluginRepository.fetchHomeRows(act, forceRefresh = true).filterIsInstance<FeedItem.HorizontalList>(); refreshing = false; listVer++ }
+    })
 
     LaunchedEffect(tabTick) {
         PluginRepository.init(act)
@@ -161,25 +174,28 @@ fun UpcomingScreen() {
             }
         }
 
-        when {
-            loading && items.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.5.dp) }
-            items.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) { Text("Loading Netflix catalog...", color = Color(0xFF9A9AA6), fontSize = 14.sp) }
-            else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = padX, end = padX, top = 8.dp, bottom = 114.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                if (isTv) {
-                    itemsIndexed(items.chunked(2), key = { idx, _ -> "tv_${activeTab}_$idx" }) { rIdx, pair ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            pair.forEachIndexed { cIdx, (rt, m) ->
-                                Box(Modifier.weight(1f)) { NewHotCard(act, m, rt, if (isTop10) rIdx * 2 + cIdx + 1 else null, listVer, { handleFeedPlayClick(act, m) }, { openDetails(m) }) { listVer++ } }
+        Box(Modifier.weight(1f).fillMaxWidth().pullRefresh(pullState, enabled = !isTv)) {
+            when {
+                loading && items.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.5.dp) }
+                items.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) { Text("Pull down to refresh catalog", color = Color(0xFF9A9AA6), fontSize = 14.sp) }
+                else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = padX, end = padX, top = 8.dp, bottom = 114.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    if (isTv) {
+                        itemsIndexed(items.chunked(2), key = { idx, _ -> "tv_${activeTab}_$idx" }) { rIdx, pair ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                pair.forEachIndexed { cIdx, (rt, m) ->
+                                    Box(Modifier.weight(1f)) { NewHotCard(act, m, rt, if (isTop10) rIdx * 2 + cIdx + 1 else null, listVer, { handleFeedPlayClick(act, m) }, { openDetails(m) }) { listVer++ } }
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
                             }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
-                    }
-                } else {
-                    itemsIndexed(items, key = { i, (_, m) -> "${activeTab}_${mediaId(m)}_$i" }) { idx, (rt, m) ->
-                        NewHotCard(act, m, rt, if (isTop10) idx + 1 else null, listVer, { handleFeedPlayClick(act, m) }, { openDetails(m) }) { listVer++ }
+                    } else {
+                        itemsIndexed(items, key = { i, (_, m) -> "${activeTab}_${mediaId(m)}_$i" }) { idx, (rt, m) ->
+                            NewHotCard(act, m, rt, if (isTop10) idx + 1 else null, listVer, { handleFeedPlayClick(act, m) }, { openDetails(m) }) { listVer++ }
+                        }
                     }
                 }
             }
+            PullRefreshIndicator(refreshing, pullState, Modifier.align(Alignment.TopCenter), Color(0xFF16161E), Color(0xFFE50914))
         }
     }
 }
