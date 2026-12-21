@@ -165,13 +165,17 @@ internal fun ProfileSettingsSheet(act: FragmentActivity, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val curDns = CloudStreamNetwork.dnsIndex
     val curJsDelivr = CloudStreamNetwork.jsDelivrEnabled
+    val subSummary = remember(SubtitleStyleStore.sizeIdx, SubtitleStyleStore.themeIdx) { SubtitleStyleStore.summary(act) }
+    var showSubDialog by remember { mutableStateOf(false) }
+    var showBackupDialog by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize().background(Color(0xB8000000)).clickable(onClick = onClose)) {
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
                 .background(Color(0xFF15151E)).border(0.8.dp, Color(0x28FFFFFF), RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                .navigationBarsPadding().clickable(enabled = false) {}.padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+                .navigationBarsPadding().clickable(enabled = false) {}
+                .verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Box(Modifier.align(Alignment.CenterHorizontally).width(40.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x44FFFFFF)))
             Spacer(Modifier.height(6.dp))
@@ -182,6 +186,8 @@ internal fun ProfileSettingsSheet(act: FragmentActivity, onClose: () -> Unit) {
             }
             SettingsRow(Icons.Filled.Edit, "Manage Profiles", "Add, edit, or delete user profiles") { TabSignals.activeOverlay = "manage_profiles" }
             SettingsRow(Icons.Filled.Person, "Switch Profile", "Active: ${ProfileStore.activeProfile.name}") { TabSignals.activeOverlay = "profile" }
+            SettingsRow(Icons.Filled.Star, "Subtitle Appearance", subSummary) { showSubDialog = true }
+            SettingsRow(Icons.Filled.Share, "Backup & Restore", "Export or import profiles, lists & repos") { showBackupDialog = true }
             SettingsRow(Icons.Filled.Lock, "DNS over HTTPS (ISP Bypass)", "Active: ${CloudStreamNetwork.DNS_NAMES[curDns]}") {
                 AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setTitle("DNS over HTTPS")
@@ -206,6 +212,9 @@ internal fun ProfileSettingsSheet(act: FragmentActivity, onClose: () -> Unit) {
             }
         }
     }
+
+    if (showSubDialog) SubtitleAppearanceDialog(act) { showSubDialog = false }
+    if (showBackupDialog) BackupRestoreDialog(act) { showBackupDialog = false }
 }
 
 @Composable
@@ -234,3 +243,4 @@ private fun OverlayTopBar(title: String, onClose: () -> Unit) {
         Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
     }
 }
+
