@@ -8,8 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.util.Rational
@@ -31,14 +29,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.netflixclone.plugins.PluginRepository
+import com.netflixclone.plugins.SubtitleStyleStore
 import com.netflixclone.plugins.WatchHistoryStore
 
 @OptIn(UnstableApi::class)
@@ -54,12 +53,7 @@ internal object PlayerPipHelper {
             act.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
     fun styleSubtitles(playerView: PlayerView) {
-        playerView.subtitleView?.apply {
-            setApplyEmbeddedStyles(false)
-            setApplyEmbeddedFontSizes(false)
-            setBottomPaddingFraction(0.10f)
-            setStyle(CaptionStyleCompat(Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW, Color.BLACK, Typeface.DEFAULT_BOLD))
-        }
+        SubtitleStyleStore.applyTo(playerView.context, playerView.subtitleView)
     }
 
     fun buildParams(act: AppCompatActivity, isPlaying: Boolean, videoW: Int, videoH: Int): PictureInPictureParams? {
@@ -177,16 +171,15 @@ internal object PlayerPipHelper {
 @Composable
 internal fun PlayerPipPill(onClick: () -> Unit) {
     Box(
-        Modifier.clip(RoundedCornerShape(6.dp)).background(androidx.compose.ui.graphics.Color(0x55000000))
-            .border(0.8.dp, androidx.compose.ui.graphics.Color(0x55FFFFFF), RoundedCornerShape(6.dp))
+        Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0x55000000))
+            .border(0.8.dp, Color(0x55FFFFFF), RoundedCornerShape(6.dp))
             .clickable(onClick = onClick).padding(horizontal = 9.dp, vertical = 5.dp),
         Alignment.Center
     ) {
         Canvas(Modifier.size(18.dp, 15.dp)) {
             val sw = 1.5.dp.toPx()
-            drawRoundRect(androidx.compose.ui.graphics.Color.White, Offset(1f, 1f), Size(size.width - 2f, size.height - 2f), CornerRadius(3f), style = Stroke(sw))
-            drawRoundRect(androidx.compose.ui.graphics.Color.White, Offset(size.width * 0.48f, size.height * 0.44f), Size(size.width * 0.38f, size.height * 0.38f), CornerRadius(2f))
+            drawRoundRect(Color.White, Offset(1f, 1f), Size(size.width - 2f, size.height - 2f), CornerRadius(3f), style = Stroke(sw))
+            drawRoundRect(Color.White, Offset(size.width * 0.48f, size.height * 0.44f), Size(size.width * 0.38f, size.height * 0.38f), CornerRadius(2f))
         }
     }
 }
-
