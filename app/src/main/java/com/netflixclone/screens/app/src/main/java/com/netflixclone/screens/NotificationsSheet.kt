@@ -53,7 +53,7 @@ internal fun NotificationsSheet(act: FragmentActivity, onClose: () -> Unit) {
                 if (unreadCnt > 0) {
                     Text(
                         "$unreadCnt new", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(start = 10.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFE50914)).padding(horizontal = 7.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(start = 10.dp).clip(RoundedCornerShape(10.dp)).background(NightflixColors.Accent).padding(horizontal = 7.dp, vertical = 2.dp)
                     )
                 }
             }
@@ -94,7 +94,7 @@ internal fun NotificationsSheet(act: FragmentActivity, onClose: () -> Unit) {
 
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                            .background(if (isRead) Color(0xFF0E0E14) else Color(0xFF171721))
+                            .background(if (isRead) NightflixColors.Surface else NightflixColors.SurfaceElevated)
                             .border(if (f) 1.5.dp else 0.6.dp, if (f) Color.White else if (isRead) Color(0x14FFFFFF) else Color(0x28FFFFFF), RoundedCornerShape(10.dp))
                             .onFocusChanged { f = it.isFocused }
                             .clickable {
@@ -104,11 +104,12 @@ internal fun NotificationsSheet(act: FragmentActivity, onClose: () -> Unit) {
                             }.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(Modifier.size(7.dp).clip(CircleShape).background(if (isRead) Color.Transparent else Color(0xFFE50914)))
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(if (isRead) Color.Transparent else NightflixColors.Accent))
                         Spacer(Modifier.width(8.dp))
                         AsyncImage(
-                            thumb, realTitle ?: "Catalog update",
-                            Modifier.width(114.dp).height(64.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1E1E28)),
+                            rememberSizedImageReq(thumb, 114.dp, 64.dp, allowRgb565 = true, crossfadeMs = 100),
+                            realTitle ?: "Catalog update",
+                            Modifier.width(114.dp).height(64.dp).clip(RoundedCornerShape(NightflixRadii.Poster)).background(NightflixColors.Control),
                             contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.35f)
                         )
                         Spacer(Modifier.width(12.dp))
@@ -136,4 +137,3 @@ internal fun NotificationsSheet(act: FragmentActivity, onClose: () -> Unit) {
         }
     }
 }
-
