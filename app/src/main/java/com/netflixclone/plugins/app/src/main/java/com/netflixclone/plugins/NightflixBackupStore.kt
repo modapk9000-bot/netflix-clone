@@ -90,14 +90,15 @@ object NightflixBackupManager {
             root.put("subtitles", dumpPrefs(app.getSharedPreferences("nightflix_subtitle_style", Context.MODE_PRIVATE)))
 
             val ids = (listOf("1") + ProfileStore.profiles.map { it.id }).distinct()
-            val libs = JSONObject(); val tracks = JSONObject(); val searches = JSONObject()
+            val libs = JSONObject(); val tracks = JSONObject(); val searches = JSONObject(); val notifs = JSONObject()
             ids.forEach { pid ->
                 val suf = if (pid.isBlank() || pid == "1") "" else "_$pid"
                 libs.put(pid, dumpPrefs(app.getSharedPreferences("nightflix_user_library$suf", Context.MODE_PRIVATE)))
                 tracks.put(pid, dumpPrefs(app.getSharedPreferences("nightflix_player_tracks$suf", Context.MODE_PRIVATE)))
                 searches.put(pid, dumpPrefs(app.getSharedPreferences("nightflix_search_history$suf", Context.MODE_PRIVATE)))
+                notifs.put(pid, dumpPrefs(app.getSharedPreferences("nightflix_notifications$suf", Context.MODE_PRIVATE)))
             }
-            root.put("libraries", libs).put("tracks", tracks).put("searches", searches)
+            root.put("libraries", libs).put("tracks", tracks).put("searches", searches).put("notifications", notifs)
 
             app.contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(root.toString(2).toByteArray(Charsets.UTF_8))
@@ -141,9 +142,12 @@ object NightflixBackupManager {
             restorePerProfile(root.optJSONObject("libraries"), "nightflix_user_library")
             restorePerProfile(root.optJSONObject("tracks"), "nightflix_player_tracks")
             restorePerProfile(root.optJSONObject("searches"), "nightflix_search_history")
+            restorePerProfile(root.optJSONObject("notifications"), "nightflix_notifications")
 
             withContext(Dispatchers.Main) {
                 ProfileStore.init(app)
+                WatchHistoryStore.invalidateCache()
+                NotificationReadStore.invalidateCache()
                 CloudStreamNetwork.init(app)
                 SubtitleStyleStore.init(app)
                 TabSignals.myNetflixTick++
