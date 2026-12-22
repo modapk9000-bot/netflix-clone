@@ -106,6 +106,7 @@ internal fun FeedTopBar(
     statusTop: Dp,
     isTv: Boolean,
     filter: String?,
+    activeCategory: String?,
     showCats: Boolean,
     ambient: Color,
     playFocus: FocusRequester,
@@ -114,6 +115,7 @@ internal fun FeedTopBar(
     onBell: () -> Unit,
     onNewHot: () -> Unit,
     onFilter: (String?) -> Unit,
+    onClearCategory: () -> Unit,
     onCats: () -> Unit
 ) {
     val scrolled by remember {
@@ -179,7 +181,7 @@ internal fun FeedTopBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (filter != null) {
+                if (filter != null || activeCategory != null) {
                     item(key = "clr") {
                         var f by remember { mutableStateOf(false) }
                         Box(
@@ -188,7 +190,7 @@ internal fun FeedTopBar(
                                 .border(if (f) 2.dp else 0.9.dp, if (f) Color.White else Color(0x52FFFFFF), CircleShape)
                                 .onFocusChanged { f = it.isFocused }
                                 .onPreviewKeyEvent(::toPlay)
-                                .clickable { onFilter(null) },
+                                .clickable { onFilter(null); onClearCategory() },
                             Alignment.Center
                         ) {
                             Icon(Icons.Filled.Close, "Reset", tint = Color.White, modifier = Modifier.size(16.dp))
@@ -208,7 +210,7 @@ internal fun FeedTopBar(
                 if (isTv) {
                     item(key = "nh") { TopChip("New & Hot", false, false, ::toPlay, onNewHot) }
                 }
-                item(key = "cats") { TopChip("Categories", false, true, ::toPlay, onCats) }
+                item(key = "cats") { TopChip(activeCategory ?: "Categories", activeCategory != null, true, ::toPlay, onCats) }
             }
         }
     }
