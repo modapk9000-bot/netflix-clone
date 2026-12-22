@@ -42,7 +42,6 @@ internal fun DetailsHeroBanner(
         Row(Modifier.align(Alignment.TopEnd).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TopCircle(Modifier.alpha(if (showPlay) 1f else 0.35f), showPlay, onServers) { Icon(Icons.Default.Menu, "Servers", tint = Color.White, modifier = Modifier.size(19.dp)) }
             TopCircle(Modifier, true, onCast) { NetflixCastIcon(Modifier.size(19.dp)) }
-            TopCircle(Modifier, true, onBack) { Icon(Icons.Default.Close, "Close", tint = Color.White, modifier = Modifier.size(19.dp)) }
         }
         if (showPlay) Box(Modifier.align(Alignment.Center).size(54.dp).clip(CircleShape).background(Color(0xAA000000)).border(1.5.dp, Color.White, CircleShape).clickable(onClick = onPlay), Alignment.Center) { Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(30.dp)) }
     }
@@ -215,3 +214,4 @@ internal fun DetailsRecRow(row: List<Media>, onOpen: (Int, String, String?) -> U
         repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
     }
 }
+
