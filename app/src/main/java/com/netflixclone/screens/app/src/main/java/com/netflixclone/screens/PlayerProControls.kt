@@ -41,7 +41,9 @@ internal data class PlayerEpItem(
 }
 
 internal class PlayerUiState {
-    var title by mutableStateOf("Netflix")
+    var title by mutableStateOf("Nightflix")
+    var errorMessage by mutableStateOf<String?>(null)
+    var isRetrying by mutableStateOf(false)
     var subtitle by mutableStateOf<String?>(null)
     var isPlaying by mutableStateOf(false)
     var isBuffering by mutableStateOf(true)
@@ -71,7 +73,7 @@ internal class PlayerUiState {
     var doubleTapSide by mutableStateOf(0)
     var doubleTapSec by mutableStateOf(0)
 
-    fun pingControls(show: Boolean = true) { controlsVisible = show && !isLocked && !inPipMode; interactionTick++ }
+    fun pingControls(show: Boolean = true) { controlsVisible = show && !isLocked && !inPipMode && errorMessage == null; interactionTick++ }
     fun showHud(msg: String, sticky: Boolean = false) { hudText = msg; hudSticky = sticky; hudTick++ }
 }
 
@@ -90,17 +92,22 @@ internal fun NetflixPlayerOverlay(
     onOpenAudioSubs: () -> Unit,
     onNextEpisode: () -> Unit,
     onCancelNext: () -> Unit,
+    onRetryPlayback: () -> Unit,
     onControlsVisibleChanged: (Boolean) -> Unit,
     onAdjustBrightness: (Float) -> Float,
     onAdjustVolume: (Float) -> Float,
     getStartBrightness: () -> Float,
     getStartVolume: () -> Float
 ) {
-    LaunchedEffect(st.controlsVisible, st.isLocked, st.inPipMode, st.showSpeedStrip) {
-        onControlsVisibleChanged((st.controlsVisible || st.showSpeedStrip) && !st.isLocked && !st.inPipMode)
+    LaunchedEffect(st.controlsVisible, st.isLocked, st.inPipMode, st.showSpeedStrip, st.errorMessage) {
+        onControlsVisibleChanged((st.controlsVisible || st.showSpeedStrip) && !st.isLocked && !st.inPipMode && st.errorMessage == null)
     }
 
     if (st.inPipMode) return
+    st.errorMessage?.let { err ->
+        PlayerErrorOverlay(err, st.isRetrying, onRetryPlayback, onBack)
+        return
+    }
 
     var boxW by remember { mutableStateOf(1f) }
     var boxH by remember { mutableStateOf(1f) }
@@ -302,3 +309,4 @@ internal fun NetflixPlayerOverlay(
         }
     }
 }
+
