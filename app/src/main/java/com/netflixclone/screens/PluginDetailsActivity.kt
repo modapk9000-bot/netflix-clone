@@ -56,7 +56,7 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
     val scope = rememberCoroutineScope(); val lifecycle = LocalLifecycleOwner.current
     val cached = remember(id) { PluginRepository.getCachedItem(id) }
     val quick = remember(id) { PluginRepository.getQuickMeta(act, id) }
-    var data by remember(id) { mutableStateOf(PluginRepository.getCachedDetails(id)) }
+    var data by remember(id) { mutableStateOf(PluginRepository.getCachedDetailsOrDisk(act, id)) }
     var loading by remember(id) { mutableStateOf(data == null) }
     var err by remember { mutableStateOf<String?>(null) }
     var retryTick by remember { mutableStateOf(0) }; var busy by remember { mutableStateOf(false) }
@@ -89,7 +89,7 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
     }
 
     val apiName = cached?.apiName?.takeIf { it.isNotBlank() }
-    val title = data?.title?.takeIf { it.isNotBlank() } ?: quick?.title?.takeIf { it.isNotBlank() } ?: cached?.title?.takeIf { it.isNotBlank() && !it.equals(apiName, true) } ?: fTitle.takeIf { it.isNotBlank() && !it.equals(apiName, true) } ?: ""
+    val title = data?.title?.takeIf { PluginRepository.isRealTitle(it, apiName) } ?: quick?.title?.takeIf { PluginRepository.isRealTitle(it, apiName) } ?: cached?.title?.takeIf { PluginRepository.isRealTitle(it, apiName) } ?: fTitle.takeIf { PluginRepository.isRealTitle(it, apiName) } ?: ""
     val playTitle = title.ifBlank { "Netflix" }
     val hero = PluginRepository.toBackdropUrl(data?.backdropUrl ?: quick?.backdropUrl ?: data?.posterUrl ?: cached?.posterUrl ?: fPoster)
     val posterSave = data?.posterUrl ?: quick?.posterUrl ?: cached?.posterUrl ?: fPoster
@@ -213,3 +213,4 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
         }
     }
 }
+
