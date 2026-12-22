@@ -68,8 +68,24 @@ object NetflixBootstrapper {
     }
 }
 
-enum class DownloadState { NONE, DOWNLOADING, COMPLETED, FAILED }
+enum class DownloadState { NONE, QUEUED, DOWNLOADING, COMPLETED, FAILED }
 data class DownloadProgress(val percent: Int, val bytes: Long, val status: String)
+
+data class SeasonEpisodeReq(val episodeLabel: String, val dataUrl: String, val posterUrl: String? = null)
+
+data class SeasonDownloadSummary(
+    val total: Int = 0, val completed: Int = 0, val active: Int = 0, val queued: Int = 0,
+    val failed: Int = 0, val activePercent: Int = 0, val activeLabel: String? = null, val activeStatus: String? = null
+) {
+    val isBusy get() = active > 0 || queued > 0
+    val isAllDone get() = total > 0 && completed >= total
+    val progress get() = if (total <= 0) 0f else ((completed + (if (active > 0) activePercent / 100f else 0f)) / total.toFloat()).coerceIn(0f, 1f)
+}
+
+private data class QueuedDownloadSpec(
+    val key: String, val mediaId: Int, val title: String, val episodeLabel: String?,
+    val posterUrl: String?, val backdropUrl: String?, val dataUrl: String, val apiName: String, val isSeries: Boolean
+)
 
 data class DownloadedEntry(
     val key: String, val mediaId: Int, val title: String, val episodeLabel: String?,
@@ -84,14 +100,20 @@ data class DownloadedEntry(
 )
 
 object DownloadStore {
+    const val ST_QUEUED = "QUEUED"
     const val ST_DOWNLOADING = "DOWNLOADING"
     const val ST_COMPLETED = "COMPLETED"
     const val ST_FAILED = "FAILED"
 
     private const val PREFS = "netflix_downloads_v2"
+    private const val MAX_ITEMS = 120
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val prefsLock = Any()
+    private val queueLock = Any()
+    private val pendingQueue = LinkedHashMap<String, QueuedDownloadSpec>()
+    @Volatile private var queueWorker: Job? = null
+    @Volatile private var activeQueueKey: String? = null
     private val recovered = java.util.concurrent.atomic.AtomicBoolean(false)
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
@@ -105,12 +127,11 @@ object DownloadStore {
 
     fun recoverInterrupted(ctx: Context) {
         if (!recovered.compareAndSet(false, true)) return
-        val app = ctx.applicationContext
-        var changed = false
+        val app = ctx.applicationContext; var changed = false
         synchronized(prefsLock) {
             val cur = DownloadStoreCodec.decode(prefs(app).getString("items", null))
             val fixed = cur.map { e ->
-                if (e.status == ST_DOWNLOADING && !activeJobs.containsKey(e.key)) {
+                if ((e.status == ST_DOWNLOADING || e.status == ST_QUEUED) && !activeJobs.containsKey(e.key)) {
                     DownloadStoreCodec.cleanupFiles(e.localPath, e.localSubs); changed = true
                     e.copy(status = ST_FAILED, fileBytes = 0L, localSubs = emptyList(), errorMessage = "Interrupted — tap Retry")
                 } else if (e.status == ST_COMPLETED && !DownloadStoreCodec.isFileComplete(e.localPath)) {
@@ -129,18 +150,51 @@ object DownloadStore {
 
     fun getCompleted(ctx: Context): List<DownloadedEntry> = getAll(ctx).filter(::isPlayableOffline)
     fun getCompletedCount(ctx: Context): Int = getCompleted(ctx).size
+    fun getEntry(ctx: Context, mediaId: Int, episodeLabel: String? = null): DownloadedEntry? =
+        if (mediaId == 0) null else getAll(ctx).firstOrNull { it.key == makeKey(mediaId, episodeLabel) }
 
     fun getState(ctx: Context, mediaId: Int, episodeLabel: String? = null): Pair<DownloadState, Int> {
         if (mediaId == 0) return DownloadState.NONE to 0
         val k = makeKey(mediaId, episodeLabel)
-        progressMap[k]?.let { p -> return if (p.percent < 0) DownloadState.FAILED to 0 else DownloadState.DOWNLOADING to p.percent }
+        synchronized(queueLock) { if (pendingQueue.containsKey(k) && activeQueueKey != k) return DownloadState.QUEUED to 0 }
+        progressMap[k]?.let { p ->
+            return when {
+                p.percent < 0 -> DownloadState.FAILED to 0
+                p.status == "Queued" -> DownloadState.QUEUED to 0
+                else -> DownloadState.DOWNLOADING to p.percent
+            }
+        }
         val entry = getAll(ctx).firstOrNull { it.key == k } ?: return DownloadState.NONE to 0
         return when {
             isPlayableOffline(entry) -> DownloadState.COMPLETED to 100
+            entry.status == ST_QUEUED -> DownloadState.QUEUED to 0
             entry.status == ST_DOWNLOADING -> DownloadState.DOWNLOADING to 0
             entry.status == ST_FAILED -> DownloadState.FAILED to 0
             else -> DownloadState.NONE to 0
         }
+    }
+
+    fun getSeasonSummary(ctx: Context, mediaId: Int, epTags: List<String>): SeasonDownloadSummary {
+        if (mediaId == 0 || epTags.isEmpty()) return SeasonDownloadSummary()
+        val entries = getAll(ctx).filter { it.mediaId == mediaId }.associateBy { it.key }
+        var done = 0; var act = 0; var q = 0; var fail = 0; var actPct = 0
+        var actLbl: String? = null; var actSt: String? = null
+        epTags.forEach { tag ->
+            val k = makeKey(mediaId, tag)
+            val isPend = synchronized(queueLock) { pendingQueue.containsKey(k) && activeQueueKey != k }
+            val prog = progressMap[k]
+            val e = entries[k]
+            when {
+                isPend || prog?.status == "Queued" -> q++
+                prog != null && prog.percent >= 0 -> { act++; if (actLbl == null) { actPct = prog.percent; actLbl = tag; actSt = prog.status } }
+                prog != null && prog.percent < 0 -> fail++
+                e != null && isPlayableOffline(e) -> done++
+                e?.status == ST_QUEUED -> q++
+                e?.status == ST_DOWNLOADING -> { act++; if (actLbl == null) { actLbl = tag; actSt = "Starting..." } }
+                e?.status == ST_FAILED -> fail++
+            }
+        }
+        return SeasonDownloadSummary(epTags.size, done, act, q, fail, actPct, actLbl, actSt)
     }
 
     fun isDownloaded(ctx: Context, mediaId: Int, episodeLabel: String? = null): Boolean =
@@ -187,6 +241,168 @@ object DownloadStore {
         return Triple(isHls, hlsDir, outFile)
     }
 
+    fun enqueueSeason(
+        ctx: Context, mediaId: Int, title: String, posterUrl: String?, backdropUrl: String?,
+        apiName: String, episodes: List<SeasonEpisodeReq>
+    ): Int {
+        val app = ctx.applicationContext
+        if (mediaId == 0 || episodes.isEmpty()) return 0
+        if (!PluginRepository.isDeviceOnline(app)) {
+            mainHandler.post { android.widget.Toast.makeText(app, "Connect to internet to download season", android.widget.Toast.LENGTH_SHORT).show() }
+            return 0
+        }
+        val prof = ProfileStore.activeProfile
+        val toAdd = mutableListOf<Pair<QueuedDownloadSpec, DownloadedEntry>>()
+        val baseTs = System.currentTimeMillis()
+        episodes.forEachIndexed { idx, ep ->
+            if (ep.dataUrl.isBlank()) return@forEachIndexed
+            val (st, _) = getState(app, mediaId, ep.episodeLabel)
+            if (st == DownloadState.COMPLETED || st == DownloadState.DOWNLOADING || st == DownloadState.QUEUED) return@forEachIndexed
+            val key = makeKey(mediaId, ep.episodeLabel)
+            val bd = ep.posterUrl?.takeIf { it.isNotBlank() } ?: backdropUrl ?: PluginRepository.toBackdropUrl(posterUrl)
+            val spec = QueuedDownloadSpec(key, mediaId, title, ep.episodeLabel, posterUrl, bd, ep.dataUrl, apiName, true)
+            val entry = DownloadedEntry(
+                key, mediaId, title, ep.episodeLabel, posterUrl, bd, "", ep.dataUrl, apiName, true,
+                "Auto", true, "", 0L, emptyList(), baseTs + idx, ST_QUEUED, "", "", emptyList(), prof.id, prof.name, 0
+            )
+            toAdd.add(spec to entry)
+        }
+        if (toAdd.isEmpty()) return 0
+
+        synchronized(queueLock) {
+            toAdd.forEach { (spec, _) -> pendingQueue[spec.key] = spec }
+        }
+        toAdd.forEach { (spec, _) -> setProgMain(spec.key, DownloadProgress(0, 0L, "Queued")) }
+        upsertBatch(app, toAdd.map { it.second })
+        ensureQueueWorker(app)
+        return toAdd.size
+    }
+
+    private fun ensureQueueWorker(app: Context) {
+        synchronized(queueLock) {
+            if (queueWorker?.isActive == true) return
+            queueWorker = scope.launch {
+                while (isActive) {
+                    val next = synchronized(queueLock) {
+                        val first = pendingQueue.entries.firstOrNull()
+                        if (first != null) { pendingQueue.remove(first.key); activeQueueKey = first.key; first.value }
+                        else { activeQueueKey = null; null }
+                    } ?: break
+
+                    val k = next.key
+                    val job = scope.launch {
+                        val myJob = currentCoroutineContext()[Job]
+                        setProgMain(k, DownloadProgress(0, 0L, "Extracting link..."))
+                        try {
+                            if (!PluginRepository.isDeviceOnline(app)) throw IllegalStateException("No internet connection")
+                            PluginRepository.ensureCachedItem(next.mediaId, next.title, next.dataUrl, next.apiName, next.posterUrl, next.isSeries)
+                            val res = PluginRepository.extractPlayableLinks(app, next.mediaId, next.dataUrl)
+                            val link = res.getOrNull()?.firstOrNull() ?: throw IllegalStateException(res.exceptionOrNull()?.message ?: "Stream unavailable")
+                            val hdrs = buildMap { putAll(link.headers); if (link.referer.isNotBlank() && !containsKey("Referer")) put("Referer", link.referer) }
+                            val subs = PluginRepository.lastSubtitles
+                            val inter = PluginRepository.lastVideoInterceptor
+                            val prof = ProfileStore.activeProfile
+                            val entry = DownloadedEntry(
+                                k, next.mediaId, next.title, next.episodeLabel, next.posterUrl, next.backdropUrl,
+                                link.url, next.dataUrl, next.apiName, next.isSeries,
+                                if (link.quality > 0) "~${link.quality}p" else "Auto", true, "",
+                                0L, emptyList(), System.currentTimeMillis(), ST_DOWNLOADING, "",
+                                DownloadStoreCodec.encodeHeaders(hdrs), emptyList(), prof.id, prof.name, 0
+                            )
+                            currentCoroutineContext().ensureActive()
+                            if (activeJobs[k] === myJob) executeDownload(app, entry, hdrs, subs, inter, link.quality)
+                        } catch (ce: CancellationException) {
+                            removeProgMain(k); throw ce
+                        } catch (t: Throwable) {
+                            val msg = (t.message ?: "Extraction failed").take(64)
+                            if (activeJobs[k] === myJob) {
+                                val prof = ProfileStore.activeProfile
+                                upsert(app, DownloadedEntry(k, next.mediaId, next.title, next.episodeLabel, next.posterUrl, next.backdropUrl, "", next.dataUrl, next.apiName, next.isSeries, "Auto", true, "", 0L, emptyList(), System.currentTimeMillis(), ST_FAILED, msg, "", emptyList(), prof.id, prof.name, 0))
+                                setProgMain(k, DownloadProgress(-1, 0L, "Failed: $msg"))
+                            }
+                        } finally { if (activeJobs[k] === myJob) activeJobs.remove(k) }
+                    }
+                    activeJobs[k] = job
+                    try { job.join() } finally {
+                        synchronized(queueLock) { if (activeQueueKey == k) activeQueueKey = null }
+                    }
+                }
+            }
+        }
+    }
+
+    fun cancelSeason(ctx: Context, mediaId: Int, epTags: List<String>) {
+        val app = ctx.applicationContext
+        val keys = epTags.map { makeKey(mediaId, it) }.toSet()
+        synchronized(queueLock) { keys.forEach { pendingQueue.remove(it) } }
+        keys.forEach { k -> activeJobs.remove(k)?.cancel(); removeProgMain(k) }
+        synchronized(prefsLock) {
+            val all = DownloadStoreCodec.decode(prefs(app).getString("items", null))
+            val kept = all.filterNot { e ->
+                val drop = e.key in keys && !isPlayableOffline(e)
+                if (drop) DownloadStoreCodec.cleanupFiles(e.localPath, e.localSubs)
+                drop
+            }
+            prefs(app).edit().putString("items", DownloadStoreCodec.encode(kept)).commit()
+        }
+        bumpMain()
+    }
+
+    fun deleteSeason(ctx: Context, mediaId: Int, epTags: List<String>) {
+        val app = ctx.applicationContext
+        val keys = epTags.map { makeKey(mediaId, it) }.toSet()
+        synchronized(queueLock) { keys.forEach { pendingQueue.remove(it) } }
+        keys.forEach { k -> activeJobs.remove(k)?.cancel(); removeProgMain(k) }
+        synchronized(prefsLock) {
+            val all = DownloadStoreCodec.decode(prefs(app).getString("items", null))
+            all.filter { it.key in keys }.forEach { DownloadStoreCodec.cleanupFiles(it.localPath, it.localSubs) }
+            prefs(app).edit().putString("items", DownloadStoreCodec.encode(all.filterNot { it.key in keys })).commit()
+        }
+        bumpMain()
+    }
+
+    fun cancelAllActive(ctx: Context) {
+        val app = ctx.applicationContext
+        val qKeys = synchronized(queueLock) { pendingQueue.keys.toList().also { pendingQueue.clear() } }
+        val aKeys = activeJobs.keys.toList()
+        val allCancel = (qKeys + aKeys).toSet()
+        allCancel.forEach { k -> activeJobs.remove(k)?.cancel(); removeProgMain(k) }
+        synchronized(prefsLock) {
+            val all = DownloadStoreCodec.decode(prefs(app).getString("items", null))
+            val kept = all.filterNot { e ->
+                val drop = (e.key in allCancel || e.status == ST_QUEUED || e.status == ST_DOWNLOADING) && !isPlayableOffline(e)
+                if (drop) DownloadStoreCodec.cleanupFiles(e.localPath, e.localSubs)
+                drop
+            }
+            prefs(app).edit().putString("items", DownloadStoreCodec.encode(kept)).commit()
+        }
+        bumpMain()
+    }
+
+    fun retryAllFailed(ctx: Context): Int {
+        val app = ctx.applicationContext
+        if (!PluginRepository.isDeviceOnline(app)) {
+            mainHandler.post { android.widget.Toast.makeText(app, "Connect to internet to retry downloads", android.widget.Toast.LENGTH_SHORT).show() }
+            return 0
+        }
+        val failed = getAll(app).filter { it.status == ST_FAILED && !activeJobs.containsKey(it.key) }
+        if (failed.isEmpty()) return 0
+        val toAdd = mutableListOf<Pair<QueuedDownloadSpec, DownloadedEntry>>()
+        failed.forEach { e ->
+            if (e.dataUrl.isNotBlank() && e.apiName.isNotBlank()) {
+                val spec = QueuedDownloadSpec(e.key, e.mediaId, e.title, e.episodeLabel, e.posterUrl, e.backdropUrl, e.dataUrl, e.apiName, e.isSeries)
+                toAdd.add(spec to e.copy(status = ST_QUEUED, errorMessage = "", fileBytes = 0L))
+            } else retry(app, e)
+        }
+        if (toAdd.isNotEmpty()) {
+            synchronized(queueLock) { toAdd.forEach { (s, _) -> pendingQueue[s.key] = s } }
+            toAdd.forEach { (s, _) -> setProgMain(s.key, DownloadProgress(0, 0L, "Queued")) }
+            upsertBatch(app, toAdd.map { it.second })
+            ensureQueueWorker(app)
+        }
+        return failed.size
+    }
+
     fun enqueueDownload(
         ctx: Context, mediaId: Int, title: String, episodeLabel: String?, posterUrl: String?, backdropUrl: String?,
         streamUrl: String, dataUrl: String, apiName: String, isSeries: Boolean, quality: Int,
@@ -194,6 +410,7 @@ object DownloadStore {
         interceptor: okhttp3.Interceptor? = PluginRepository.lastVideoInterceptor
     ): DownloadedEntry {
         val app = ctx.applicationContext; val key = makeKey(mediaId, episodeLabel)
+        synchronized(queueLock) { pendingQueue.remove(key) }
         val (_, _, outFile) = buildTargets(app, key, title, episodeLabel, streamUrl)
         val prof = ProfileStore.activeProfile
         val cleanHdrs = headers.filter { (k, v) -> k.isNotBlank() && v.isNotBlank() && !k.equals("Host", true) }
@@ -219,6 +436,7 @@ object DownloadStore {
             return
         }
         val key = entry.key
+        synchronized(queueLock) { pendingQueue.remove(key) }
         activeJobs.remove(key)?.cancel()
         val retrying = entry.copy(status = ST_DOWNLOADING, errorMessage = "", fileBytes = 0L)
         setProgMain(key, DownloadProgress(0, 0L, "Refreshing link..."))
@@ -255,7 +473,9 @@ object DownloadStore {
         val key = entry.key; val myJob = currentCoroutineContext()[Job]
         val (isHls, hlsDir, outFile) = buildTargets(app, key, entry.title, entry.episodeLabel, entry.streamUrl)
         val root = outFile.parentFile?.let { if (isHls) it.parentFile else it } ?: app.filesDir
-        val activeEntry = entry.copy(localPath = outFile.absolutePath)
+        currentCoroutineContext().ensureActive()
+        if (activeJobs[key] !== myJob) return
+        val activeEntry = entry.copy(localPath = outFile.absolutePath, status = ST_DOWNLOADING)
         upsert(app, activeEntry)
         try {
             if (isHls) { hlsDir.deleteRecursively(); hlsDir.mkdirs() }
@@ -284,6 +504,7 @@ object DownloadStore {
 
     fun remove(ctx: Context, key: String) {
         val app = ctx.applicationContext
+        synchronized(queueLock) { pendingQueue.remove(key) }
         activeJobs.remove(key)?.cancel(); removeProgMain(key)
         synchronized(prefsLock) {
             val all = DownloadStoreCodec.decode(prefs(app).getString("items", null))
@@ -293,11 +514,16 @@ object DownloadStore {
         bumpMain()
     }
 
-    private fun upsert(ctx: Context, entry: DownloadedEntry) {
+    private fun upsert(ctx: Context, entry: DownloadedEntry) = upsertBatch(ctx, listOf(entry))
+
+    private fun upsertBatch(ctx: Context, entries: List<DownloadedEntry>) {
+        if (entries.isEmpty()) return
         val app = ctx.applicationContext
+        val keys = entries.map { it.key }.toSet()
         synchronized(prefsLock) {
-            val updated = DownloadStoreCodec.decode(prefs(app).getString("items", null)).filterNot { it.key == entry.key }.toMutableList().apply { add(0, entry) }
-            prefs(app).edit().putString("items", DownloadStoreCodec.encode(updated.take(40))).commit()
+            val existing = DownloadStoreCodec.decode(prefs(app).getString("items", null)).filterNot { it.key in keys }
+            val updated = entries + existing
+            prefs(app).edit().putString("items", DownloadStoreCodec.encode(updated.take(MAX_ITEMS))).commit()
         }
         bumpMain()
     }
