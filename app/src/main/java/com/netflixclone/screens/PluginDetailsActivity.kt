@@ -1,6 +1,5 @@
 package com.netflixclone.screens
 
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -66,6 +65,8 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
     var inMyList by remember(id, histVer) { mutableStateOf(WatchHistoryStore.isInMyList(act, id)) }
     var rating by remember(id, histVer) { mutableStateOf(WatchHistoryStore.getRating(act, id)) }
     var showRate by remember { mutableStateOf(false) }
+    var showSeasonSheet by remember { mutableStateOf(false) }
+    var serverPick by remember { mutableStateOf<Triple<List<ExtractorLink>, String, String?>?>(null) }
     var resume by remember(id, histVer) { mutableStateOf(WatchHistoryStore.getContinueEntry(act, id)) }
     val dlVer = DownloadStore.version
 
@@ -90,7 +91,7 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
 
     val apiName = cached?.apiName?.takeIf { it.isNotBlank() }
     val title = data?.title?.takeIf { PluginRepository.isRealTitle(it, apiName) } ?: quick?.title?.takeIf { PluginRepository.isRealTitle(it, apiName) } ?: cached?.title?.takeIf { PluginRepository.isRealTitle(it, apiName) } ?: fTitle.takeIf { PluginRepository.isRealTitle(it, apiName) } ?: ""
-    val playTitle = title.ifBlank { "Netflix" }
+    val playTitle = title.ifBlank { "Nightflix" }
     val hero = PluginRepository.toBackdropUrl(data?.backdropUrl ?: quick?.backdropUrl ?: data?.posterUrl ?: cached?.posterUrl ?: fPoster)
     val posterSave = data?.posterUrl ?: quick?.posterUrl ?: cached?.posterUrl ?: fPoster
     val isSeries = data?.isSeries ?: quick?.isSeries ?: false
@@ -111,8 +112,7 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
             val res = PluginRepository.extractPlayableLinks(act, id, url); busy = false
             res.onSuccess { links ->
                 if (pick && links.size > 1) {
-                    val items = links.map { l -> l.name.ifBlank { "Server" } + if (l.quality > 0) " (${l.quality}p)" else "" }.toTypedArray()
-                    AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Select Server").setItems(items) { _, i -> openPlayer(links[i], lbl, ep) }.show()
+                    serverPick = Triple(links, lbl, ep)
                 } else openPlayer(links.first(), lbl, ep)
             }.onFailure { Toast.makeText(act, it.message ?: "No stream", Toast.LENGTH_LONG).show() }
         }
@@ -186,7 +186,7 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
                             { inMyList = WatchHistoryStore.toggleMyList(act, savedEntry()); Toast.makeText(act, if (inMyList) "Added to My List" else "Removed from My List", Toast.LENGTH_SHORT).show() },
                             { showRate = !showRate }, { showRate = false },
                             { r -> rating = WatchHistoryStore.setRating(act, savedEntry(), r); showRate = false },
-                            { act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Watch $playTitle on Netflix") }, "Share")) },
+                            { act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Watch $playTitle on Nightflix") }, "Share")) },
                             { dlTop() }
                         )
                     }
@@ -197,8 +197,8 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
             item { Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) { if (eps.isNotEmpty()) DetailsTabBtn("Episodes", tab == 0) { tab = 0 }; if (recs.isNotEmpty()) DetailsTabBtn("More Like This", tab == 1) { tab = 1 } } }
             if (tab == 0 && eps.isNotEmpty()) {
                 if (seasons.size > 1) item {
-                    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF26262E)).clickable {
-                        AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Select Season").setItems(seasons.map { "Season $it" }.toTypedArray()) { _, i -> season = seasons[i] }.show()
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(6.dp)).background(NightflixColors.Control).clickable {
+                        showSeasonSheet = true
                     }.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Season $season", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold); Icon(Icons.Default.KeyboardArrowDown, null, tint = Color.White, modifier = Modifier.size(18.dp))
                     }
@@ -210,6 +210,30 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
                     DetailsEpRow(i, ep, hero, epSt, epPct, { play(ep.data, "$playTitle $epTag", epTag, false) }) { startDownload(ep.data, epTag) }
                 }
             } else if (recs.isNotEmpty()) itemsIndexed(recs.chunked(3)) { _, row -> DetailsRecRow(row) { rid, rt, rp -> PluginDetailsActivity.start(act, rid, rt, rp) } }
+        }
+    }
+
+    if (showSeasonSheet && seasons.size > 1) {
+        NightflixOptionSheet(
+            title = "Select Season",
+            options = seasons.map { "Season $it" },
+            selectedIndex = seasons.indexOf(season),
+            onDismiss = { showSeasonSheet = false }
+        ) { i ->
+            seasons.getOrNull(i)?.let { season = it }
+            showSeasonSheet = false
+        }
+    }
+
+    serverPick?.let { (links, lbl, ep) ->
+        NightflixOptionSheet(
+            title = "Select Server",
+            subtitle = "${links.size} streams available",
+            options = links.map { l -> l.name.ifBlank { "Server" } + if (l.quality > 0) "  •  ${l.quality}p" else "" },
+            onDismiss = { serverPick = null }
+        ) { i ->
+            serverPick = null
+            links.getOrNull(i)?.let { openPlayer(it, lbl, ep) }
         }
     }
 }
