@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.netflixclone.plugins.SavedMediaEntry
 import com.netflixclone.plugins.WatchHistoryStore
+import com.netflixclone.plugins.rememberSizedImageReq
 
 @Composable
 fun ContinueWatchingRow(
@@ -47,7 +48,7 @@ fun ContinueWatchingRow(
             contentPadding = PaddingValues(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(entries, key = { "cw_${it.mediaId}" }) { item ->
+            items(entries, key = { "cw_${it.mediaId}" }, contentType = { 1 }) { item ->
                 Column(
                     Modifier.width(116.dp).clip(RoundedCornerShape(8.dp))
                         .background(Color(0xFF16161C))
@@ -55,7 +56,7 @@ fun ContinueWatchingRow(
                 ) {
                     Box(Modifier.fillMaxWidth().height(150.dp).background(Color(0xFF1F1F27))) {
                         AsyncImage(
-                            model = item.posterUrl,
+                            model = rememberSizedImageReq(item.posterUrl, 116.dp, 150.dp),
                             contentDescription = item.title,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop
@@ -138,14 +139,14 @@ fun MyListRow(
             contentPadding = PaddingValues(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(entries, key = { "ml_${it.mediaId}" }) { item ->
+            items(entries, key = { "ml_${it.mediaId}" }, contentType = { 2 }) { item ->
                 Box(
                     Modifier.width(108.dp).height(158.dp).clip(RoundedCornerShape(6.dp))
                         .background(Color(0xFF1A1A22))
                         .clickable { onOpen(item) }
                 ) {
                     AsyncImage(
-                        model = item.posterUrl,
+                        model = rememberSizedImageReq(item.posterUrl, 108.dp, 158.dp),
                         contentDescription = item.title,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
@@ -167,3 +168,4 @@ fun MyListRow(
         }
     }
 }
+
