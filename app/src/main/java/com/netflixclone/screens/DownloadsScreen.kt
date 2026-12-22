@@ -140,7 +140,7 @@ fun DownloadsScreen() {
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = padX, end = padX, top = 8.dp, bottom = 116.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(seeAllItems.chunked(cols)) { row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { e -> Box(Modifier.weight(1f).aspectRatio(0.67f).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1A1A22)).clickable { seeAllTitle = null; openSaved(e) }) { AsyncImage(e.posterUrl, e.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
+                            row.forEach { e -> Box(Modifier.weight(1f).aspectRatio(0.67f).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1A1A22)).clickable { seeAllTitle = null; openSaved(e) }) { AsyncImage(rememberSizedImageReq(e.posterUrl, 132.dp, 197.dp), e.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
                             repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
@@ -166,7 +166,7 @@ private fun LandscapeResumeCard(item: SavedMediaEntry, onOpen: () -> Unit, onSha
     val backdrop = PluginRepository.toBackdropUrl(item.posterUrl) ?: item.posterUrl
     Column(Modifier.width(216.dp).graphicsLayer { val s = if (foc) 1.04f else 1f; scaleX = s; scaleY = s }.clip(RoundedCornerShape(10.dp)).background(Color(0xFF14141B)).border(if (foc) 2.dp else 0.5.dp, if (foc) Color.White else Color(0x20FFFFFF), RoundedCornerShape(10.dp)).onFocusChanged { foc = it.isFocused }.clickable(onClick = onOpen)) {
         Box(Modifier.fillMaxWidth().height(118.dp).background(Color(0xFF1C1C26))) {
-            AsyncImage(backdrop, item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            AsyncImage(rememberSizedImageReq(backdrop, 216.dp, 118.dp), item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x28000000), Color.Transparent, Color(0xCC0A0A10)))))
             Row(Modifier.align(Alignment.BottomStart).padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.size(28.dp).clip(CircleShape).background(Color(0xBB000000)).border(1.2.dp, Color.White, CircleShape), Alignment.Center) { Icon(Icons.Filled.PlayArrow, "Resume", tint = Color.White, modifier = Modifier.size(16.dp)) }
@@ -189,7 +189,7 @@ private fun PosterTile(title: String, posterUrl: String?, loved: Boolean, onClic
     var foc by remember { mutableStateOf(false) }
     Box(Modifier.width(108.dp).height(158.dp).graphicsLayer { val s = if (foc) 1.06f else 1f; scaleX = s; scaleY = s }.clip(RoundedCornerShape(6.dp)).background(Color(0xFF1A1A22)).border(if (foc) 2.dp else 0.dp, if (foc) Color.White else Color.Transparent, RoundedCornerShape(6.dp)).onFocusChanged { foc = it.isFocused }.clickable(onClick = onClick), Alignment.Center) {
         if (title.isNotBlank()) Text(title, color = Color(0xFF7C7C88), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(8.dp))
-        AsyncImage(posterUrl, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        AsyncImage(rememberSizedImageReq(posterUrl, 108.dp, 158.dp), title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         if (loved) Box(Modifier.align(Alignment.TopEnd).padding(5.dp).size(22.dp).clip(CircleShape).background(Color(0xCCE50914)), Alignment.Center) { Icon(Icons.Filled.Favorite, null, tint = Color.White, modifier = Modifier.size(12.dp)) }
     }
 }
