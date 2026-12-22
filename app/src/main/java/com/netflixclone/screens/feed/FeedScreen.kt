@@ -267,12 +267,19 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                     )
                 }
             }
-            showError -> FeedErrorBox(
-                sourceName = selProv ?: "source",
-                errorMsg = errorMsg,
-                onRetry = { PluginRepository.clearCrashState(act); loadProv(selProv, force = true) },
-                onSwitch = ::openSourcePicker
-            )
+            showError -> {
+                val dlVer = DownloadStore.version
+                val dlCount = remember(dlVer) { DownloadStore.getAll(act).size }
+                FeedErrorBox(
+                    sourceName = selProv ?: "source",
+                    errorMsg = errorMsg,
+                    isOffline = !PluginRepository.isDeviceOnline(act),
+                    downloadCount = dlCount,
+                    onOpenDownloads = { TabSignals.openOverlay("downloads") },
+                    onRetry = { PluginRepository.clearCrashState(act); loadProv(selProv, force = true) },
+                    onSwitch = ::openSourcePicker
+                )
+            }
             else -> LazyColumn(state = listState, contentPadding = PaddingValues(start = padX, end = padX, bottom = 112.dp)) {
                 if (hero != null) item(key = "${selProv ?: "d"}_${filter ?: "a"}_h", contentType = 1) {
                     FeedHeader(hero.data, playFocus, playHero, openMedia, refreshLib) { ambient = it }
@@ -287,13 +294,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
             }
         }
 
-        PullRefreshIndicator(
-            refreshing = pullRefreshing,
-            state = pullState,
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = statusTop + 56.dp),
-            backgroundColor = Color(0xFF16161E),
-            contentColor = Color(0xFFE50914)
-        )
+        PullRefreshIndicator(pullRefreshing, pullState, Modifier.align(Alignment.TopCenter).padding(top = statusTop + 56.dp), Color(0xFF16161E), Color(0xFFE50914))
 
         FeedTopBar(
             listState = listState,
@@ -356,3 +357,4 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
         }
     }
 }
+
