@@ -14,6 +14,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -25,6 +26,19 @@ import com.netflixclone.plugins.DownloadState
 import com.netflixclone.plugins.PluginRepository
 import com.netflixclone.plugins.WatchHistoryStore
 import com.netflixclone.plugins.rememberSizedImageReq
+
+@Composable
+fun NetflixSharePlaneIcon(modifier: Modifier = Modifier.size(22.dp)) {
+    Canvas(modifier) {
+        val w = size.width; val h = size.height
+        val p = Path().apply {
+            moveTo(w * 0.08f, h * 0.22f); lineTo(w * 0.92f, h * 0.22f)
+            lineTo(w * 0.44f, h * 0.90f); lineTo(w * 0.36f, h * 0.50f); close()
+        }
+        drawPath(p, Color.White, style = Stroke(1.7.dp.toPx(), join = StrokeJoin.Round))
+        drawLine(Color.White, Offset(w * 0.36f, h * 0.50f), Offset(w * 0.90f, h * 0.23f), 1.6.dp.toPx(), StrokeCap.Round)
+    }
+}
 
 @Composable
 internal fun DetailsHeroBanner(
@@ -127,7 +141,7 @@ internal fun DetailsActionSection(
                 when (rating) {
                     WatchHistoryStore.RATING_LOVE -> Icon(Icons.Default.Favorite, null, tint = Color(0xFFE50914), modifier = Modifier.size(21.dp))
                     WatchHistoryStore.RATING_LIKE -> Icon(Icons.Default.ThumbUp, null, tint = Color(0xFF46D369), modifier = Modifier.size(20.dp))
-                    WatchHistoryStore.RATING_DISLIKE -> Icon(Icons.Default.ThumbDown, null, tint = Color(0xFFFF6B6B), modifier = Modifier.size(20.dp))
+                    WatchHistoryStore.RATING_DISLIKE -> Icon(Icons.Default.ThumbUp, null, tint = Color(0xFFFF6B6B), modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = 180f })
                     else -> Icon(Icons.Default.ThumbUp, null, tint = Color.White, modifier = Modifier.size(20.dp))
                 }
             }
@@ -135,7 +149,7 @@ internal fun DetailsActionSection(
             ActionBtn(dlLabel, dlState == DownloadState.COMPLETED, onDownload) { DlStateIcon(dlState, 20.dp) }
         }
         DropdownMenu(showRateMenu, onDismissRate, modifier = Modifier.background(Color(0xFF1A1A22))) {
-            DropdownMenuItem(onClick = { onSelectRate(WatchHistoryStore.RATING_DISLIKE) }) { Icon(Icons.Default.ThumbDown, null, tint = Color(0xFFFF6B6B), modifier = Modifier.size(18.dp)); Spacer(Modifier.width(10.dp)); Text("Not for me", color = Color.White, fontSize = 13.5.sp) }
+            DropdownMenuItem(onClick = { onSelectRate(WatchHistoryStore.RATING_DISLIKE) }) { Icon(Icons.Default.ThumbUp, null, tint = Color(0xFFFF6B6B), modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = 180f }); Spacer(Modifier.width(10.dp)); Text("Not for me", color = Color.White, fontSize = 13.5.sp) }
             DropdownMenuItem(onClick = { onSelectRate(WatchHistoryStore.RATING_LIKE) }) { Icon(Icons.Default.ThumbUp, null, tint = Color(0xFF46D369), modifier = Modifier.size(18.dp)); Spacer(Modifier.width(10.dp)); Text("I like this", color = Color.White, fontSize = 13.5.sp) }
             DropdownMenuItem(onClick = { onSelectRate(WatchHistoryStore.RATING_LOVE) }) { Icon(Icons.Default.Favorite, null, tint = Color(0xFFE50914), modifier = Modifier.size(18.dp)); Spacer(Modifier.width(10.dp)); Text("Love this!", color = Color.White, fontSize = 13.5.sp) }
         }
