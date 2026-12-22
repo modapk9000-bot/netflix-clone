@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.Divider
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
@@ -65,6 +66,7 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
     var inMyList by remember(id, histVer) { mutableStateOf(WatchHistoryStore.isInMyList(act, id)) }
     var rating by remember(id, histVer) { mutableStateOf(WatchHistoryStore.getRating(act, id)) }
     var showRate by remember { mutableStateOf(false) }
+    var plotExpanded by remember { mutableStateOf(false) }
     var showSeasonSheet by remember { mutableStateOf(false) }
     var serverPick by remember { mutableStateOf<Triple<List<ExtractorLink>, String, String?>?>(null) }
     var resume by remember(id, histVer) { mutableStateOf(WatchHistoryStore.getContinueEntry(act, id)) }
@@ -179,10 +181,10 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
                         val dlTxt = when (topSt) { DownloadState.COMPLETED -> "Downloaded"; DownloadState.FAILED -> "Retry Download"; DownloadState.DOWNLOADING -> if (topPct > 0) "Downloading $topPct%" else "Downloading..."; else -> if (epTag != null) "Download ${epTag.replace(" ", ":")}" else "Download" }
                         DetailsPlayButtons(btnTxt, dlTxt, topSt, if (hasRes) resume?.progress else null, busy, { playTop(false) }) { dlTop() }
                         data?.tags?.take(5)?.takeIf { it.isNotEmpty() }?.let { Text(it.joinToString("  •  "), color = Color(0xFFDADAE0), fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp)) }
-                        data?.plot?.takeIf { it.isNotBlank() }?.let { Text(it, color = Color(0xFFE6E6EC), fontSize = 13.5.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 6.dp)) }
-                        data?.actors?.take(6)?.takeIf { it.isNotEmpty() }?.let { Text("Starring: ${it.joinToString(", ")}", color = Color(0xFF9A9AA6), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp)) }
+                        data?.plot?.takeIf { it.isNotBlank() }?.let { Text(it, color = Color(0xFFE6E6EC), fontSize = 13.5.sp, lineHeight = 19.sp, maxLines = if (plotExpanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp).clickable { plotExpanded = !plotExpanded }) }
+                        data?.actors?.take(6)?.takeIf { it.isNotEmpty() }?.let { Text("Starring: ${it.joinToString(", ")}", color = Color(0xFF9A9AA6), fontSize = 12.sp, maxLines = if (plotExpanded) 4 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp).clickable { plotExpanded = !plotExpanded }) }
                         DetailsActionSection(
-                            inMyList, rating, showRate, if (topSt == DownloadState.DOWNLOADING) "$topPct%" else if (isSeries) "Download S$season" else "Download", topSt,
+                            inMyList, rating, showRate, if (topSt == DownloadState.DOWNLOADING) "$topPct%" else if (isSeries) "Download\nSeason $season" else "Download", topSt,
                             { inMyList = WatchHistoryStore.toggleMyList(act, savedEntry()); Toast.makeText(act, if (inMyList) "Added to My List" else "Removed from My List", Toast.LENGTH_SHORT).show() },
                             { showRate = !showRate }, { showRate = false },
                             { r -> rating = WatchHistoryStore.setRating(act, savedEntry(), r); showRate = false },
@@ -194,7 +196,12 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
             }
         }
         if (!loading && data != null && (eps.isNotEmpty() || recs.isNotEmpty())) {
-            item { Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) { if (eps.isNotEmpty()) DetailsTabBtn("Episodes", tab == 0) { tab = 0 }; if (recs.isNotEmpty()) DetailsTabBtn("More Like This", tab == 1) { tab = 1 } } }
+            item {
+                Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    Divider(color = Color(0xFF24242C), thickness = 1.dp)
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) { if (eps.isNotEmpty()) DetailsTabBtn("Episodes", tab == 0) { tab = 0 }; if (recs.isNotEmpty()) DetailsTabBtn("More Like This", tab == 1) { tab = 1 } }
+                }
+            }
             if (tab == 0 && eps.isNotEmpty()) {
                 if (seasons.size > 1) item {
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(6.dp)).background(NightflixColors.Control).clickable {
