@@ -10,8 +10,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.*
-import androidx.compose.material.Text
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -19,9 +20,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -32,26 +31,46 @@ import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.tanh
 
-private fun createNightflixChime(ctx: Context): AudioTrack? = runCatching {
+private val SPECTRUM_RIBBONS = listOf(
+    Color(0xFFE50914), Color(0xFFB1060F), Color(0xFFFF3B30), Color(0xFF00C2FF),
+    Color(0xFFE50914), Color(0xFFFF9500), Color(0xFF9B51E0), Color(0xFFE50914),
+    Color(0xFF2F80ED), Color(0xFFFF2D55), Color(0xFFB1060F), Color(0xFF56CCF2)
+)
+
+private fun createIntroChimeTrack(ctx: Context): AudioTrack? = runCatching {
     val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     if (am.ringerMode != AudioManager.RINGER_MODE_NORMAL) return null
     if (am.getStreamVolume(AudioManager.STREAM_MUSIC) <= 0) return null
 
     val sr = 22050
-    val total = (sr * 0.90).toInt()
+    val total = (sr * 1.15).toInt()
     val pcm = ShortArray(total)
     val twoPi = 2.0 * PI
 
-    // Restrained warm cinema harmonic swell (original Nightflix identity)
     for (i in 0 until total) {
         val t = i.toDouble() / sr
-        val env = (1.0 - exp(-t * 28.0)) * exp(-t * 3.4)
-        val swell = 0.48 * sin(twoPi * 130.81 * t) +
-            0.28 * sin(twoPi * 196.00 * t) +
-            0.16 * sin(twoPi * 261.63 * t) +
-            0.09 * sin(twoPi * 392.00 * t)
-        val tail = if (i > total - 1100) (total - i) / 1100.0 else 1.0
-        pcm[i] = (tanh(env * swell * 0.85) * tail * 21000.0).toInt().coerceIn(-32767, 32767).toShort()
+        var v = 0.0
+
+        // Hit 1: warm low "Ta"
+        if (t < 0.36) {
+            val env1 = (1.0 - exp(-t * 140.0)) * exp(-t * 10.5)
+            val f1 = 73.42 * (1.0 + 0.08 * exp(-t * 40.0))
+            v += env1 * (0.62 * sin(twoPi * f1 * t) + 0.28 * sin(twoPi * 110.0 * t) + 0.14 * sin(twoPi * 146.83 * t)) * 0.55
+        }
+
+        // Hit 2: resonant cinema "dum" + soft harmonic bloom
+        val t2 = t - 0.24
+        if (t2 >= 0.0) {
+            val envBass = (1.0 - exp(-t2 * 110.0)) * exp(-t2 * 3.1)
+            val envPad = (1.0 - exp(-t2 * 22.0)) * exp(-t2 * 2.4)
+            val f2 = 55.0 * (1.0 + 0.06 * exp(-t2 * 35.0))
+            val bass = 0.55 * sin(twoPi * f2 * t2) + 0.36 * sin(twoPi * 73.42 * t2) + 0.22 * sin(twoPi * 110.0 * t2)
+            val pad = 0.12 * sin(twoPi * 220.0 * t2) + 0.08 * sin(twoPi * 293.66 * t2) + 0.05 * sin(twoPi * 440.0 * t2)
+            v += (envBass * bass + envPad * pad) * 0.72
+        }
+
+        val tailFade = if (i > total - 1200) (total - i) / 1200.0 else 1.0
+        pcm[i] = (tanh(v * 1.15) * tailFade * 26000.0).toInt().coerceIn(-32767, 32767).toShort()
     }
 
     val attrs = AudioAttributes.Builder()
@@ -78,15 +97,18 @@ private fun createNightflixChime(ctx: Context): AudioTrack? = runCatching {
 @Composable
 internal fun NetflixIntroSplash(onFinished: () -> Unit) {
     val ctx = LocalContext.current
-    val markReveal = remember { Animatable(0f) }
-    val wordAlpha = remember { Animatable(0f) }
-    val glowAlpha = remember { Animatable(0f) }
-    val zoom = remember { Animatable(0.92f) }
+    val leftBar = remember { Animatable(0f) }
+    val diagBar = remember { Animatable(0f) }
+    val rightBar = remember { Animatable(0f) }
+    val zoom = remember { Animatable(1f) }
+    val spectrum = remember { Animatable(0f) }
     val contentFade = remember { Animatable(1f) }
     var done by remember { mutableStateOf(false) }
     var audioTrack by remember { mutableStateOf<AudioTrack?>(null) }
 
-    fun finishOnce() { if (!done) { done = true; onFinished() } }
+    fun finishOnce() {
+        if (!done) { done = true; onFinished() }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -97,86 +119,92 @@ internal fun NetflixIntroSplash(onFinished: () -> Unit) {
     }
 
     LaunchedEffect(Unit) {
-        launch { audioTrack = withContext(Dispatchers.Default) { createNightflixChime(ctx) } }
-        coroutineScope {
-            launch { markReveal.animateTo(1f, tween(480, easing = FastOutSlowInEasing)) }
-            launch { zoom.animateTo(1.0f, tween(520, easing = FastOutSlowInEasing)) }
-            launch { delay(180L); glowAlpha.animateTo(1f, tween(340, easing = FastOutSlowInEasing)) }
-            launch { delay(240L); wordAlpha.animateTo(1f, tween(320, easing = FastOutSlowInEasing)) }
+        launch {
+            val tr = withContext(Dispatchers.Default) { createIntroChimeTrack(ctx) }
+            audioTrack = tr
         }
-        delay(240L)
         coroutineScope {
-            launch { zoom.animateTo(1.14f, tween(280, easing = FastOutLinearInEasing)) }
-            launch { contentFade.animateTo(0f, tween(260, easing = FastOutSlowInEasing)) }
+            launch { leftBar.animateTo(1f, tween(270, easing = FastOutSlowInEasing)) }
+            launch { delay(180L); diagBar.animateTo(1f, tween(300, easing = FastOutSlowInEasing)) }
+            launch { delay(390L); rightBar.animateTo(1f, tween(250, easing = FastOutSlowInEasing)) }
+        }
+        delay(110L)
+        coroutineScope {
+            launch { zoom.animateTo(2.4f, tween(420, easing = FastOutLinearInEasing)) }
+            launch { spectrum.animateTo(1f, tween(350, easing = LinearEasing)) }
+            launch { delay(170L); contentFade.animateTo(0f, tween(250, easing = FastOutSlowInEasing)) }
         }
         finishOnce()
     }
 
-    // Solid black backdrop prevents Home/bottom bar flash before Who's Watching?
+    // Keep solid pure black backdrop so Home/nav bar NEVER flashes before Who's Watching?
     Box(
         Modifier.fillMaxSize().background(Color.Black)
             .clickable(remember { MutableInteractionSource() }, null) { finishOnce() },
         Alignment.Center
     ) {
-        Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = glowAlpha.value * contentFade.value }) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0x36E50914), Color(0x12A80710), Color.Transparent),
-                    center = center,
-                    radius = size.minDimension * 0.55f
-                ),
-                radius = size.minDimension * 0.55f,
-                center = center
-            )
+        if (spectrum.value > 0.01f && contentFade.value > 0.01f) {
+            Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = (1f - spectrum.value * 0.52f) * contentFade.value }) {
+                val count = SPECTRUM_RIBBONS.size
+                val spread = size.width * (0.12f + 0.95f * spectrum.value)
+                val startX = (size.width - spread) / 2f
+                val step = spread / count
+                SPECTRUM_RIBBONS.forEachIndexed { idx, col ->
+                    val rw = step * (0.35f + 0.55f * spectrum.value)
+                    val rx = startX + idx * step
+                    drawRect(
+                        brush = Brush.verticalGradient(listOf(Color.Transparent, col.copy(alpha = 0.78f), col, col.copy(alpha = 0.78f), Color.Transparent)),
+                        topLeft = Offset(rx, 0f),
+                        size = Size(rw, size.height)
+                    )
+                }
+            }
         }
 
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.graphicsLayer {
-                scaleX = zoom.value; scaleY = zoom.value; alpha = contentFade.value
+        Canvas(
+            Modifier.size(164.dp).graphicsLayer {
+                scaleX = zoom.value; scaleY = zoom.value
+                alpha = (1f - spectrum.value * 0.85f).coerceIn(0f, 1f) * contentFade.value
             }
         ) {
-            Canvas(Modifier.size(112.dp)) {
-                val p = markReveal.value
-                val w = size.width; val h = size.height
-                val colW = w * 0.21f
-                val xL = w * 0.16f
-                val xR = w - xL - colW
-                val topY = h * 0.14f
-                val botY = h * 0.86f
-                val barH = (botY - topY) * p
+            val w = size.width; val h = size.height
+            val colW = w * 0.23f
+            val xL = w * 0.16f
+            val xR = w - xL - colW
 
-                if (p > 0.01f) {
-                    drawRect(
-                        Brush.verticalGradient(listOf(Color(0xFFBA0812), Color(0xFF7D040B))),
-                        Offset(xL, botY - barH), Size(colW, barH)
-                    )
-                    drawRect(
-                        Brush.verticalGradient(listOf(Color(0xFFBA0812), Color(0xFF7D040B))),
-                        Offset(xR, topY), Size(colW, barH)
-                    )
-                    val endX1 = xL + (xR - xL) * p
-                    val endX2 = (xL + colW) + (xR - xL) * p
-                    val endY = topY + (botY - topY) * p
-                    val diag = Path().apply {
-                        moveTo(xL, topY); lineTo(xL + colW, topY)
-                        lineTo(endX2, endY); lineTo(endX1, endY); close()
-                    }
-                    drawPath(diag, Brush.linearGradient(listOf(Color(0xFFFF2432), Color(0xFFE50914), Color(0xFFC40711))))
-                }
-
-                // Subtle moonlit crescent accent (Nightflix signature)
-                if (glowAlpha.value > 0.05f) {
-                    val cr = w * 0.075f
-                    val cx = w * 0.86f; val cy = h * 0.15f
-                    drawCircle(Color.White.copy(alpha = glowAlpha.value * 0.92f), cr, Offset(cx, cy))
-                    drawCircle(Color.Black, cr * 0.78f, Offset(cx + cr * 0.36f, cy - cr * 0.22f))
-                }
+            if (leftBar.value > 0f) {
+                val lh = h * leftBar.value
+                drawRect(
+                    brush = Brush.verticalGradient(listOf(Color(0xFFC20812), Color(0xFF9C050D))),
+                    topLeft = Offset(xL, h - lh),
+                    size = Size(colW, lh)
+                )
             }
-            Spacer(Modifier.height(16.dp))
-            Row(Modifier.graphicsLayer { alpha = wordAlpha.value }) {
-                Text("NIGHT", color = NightflixColors.Accent, fontSize = 24.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
-                Text("FLIX", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+
+            if (rightBar.value > 0f) {
+                val rh = h * rightBar.value
+                drawRect(
+                    brush = Brush.verticalGradient(listOf(Color(0xFFC20812), Color(0xFF9C050D))),
+                    topLeft = Offset(xR, h - rh),
+                    size = Size(colW, rh)
+                )
+            }
+
+            if (diagBar.value > 0f) {
+                val p = diagBar.value
+                val endXLeft = xL + (xR - xL) * p
+                val endXRight = (xL + colW) + (xR - xL) * p
+                val endY = h * p
+                val shadow = Path().apply {
+                    moveTo(xL + 4f, 0f); lineTo(xL + colW + 8f, 0f)
+                    lineTo(endXRight + 8f, endY); lineTo(endXLeft - 6f, endY); close()
+                }
+                drawPath(shadow, Color(0x55000000))
+                val ribbon = Path().apply {
+                    moveTo(xL, 0f); lineTo(xL + colW, 0f)
+                    lineTo(endXRight, endY); lineTo(endXLeft, endY); close()
+                }
+                drawPath(ribbon, Brush.linearGradient(listOf(Color(0xFFF6121D), Color(0xFFE50914), Color(0xFFD00711))))
             }
         }
     }
