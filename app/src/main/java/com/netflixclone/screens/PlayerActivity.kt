@@ -33,7 +33,7 @@ class PlayerActivity : AppCompatActivity() {
     private var streamUrl = ""; private var dataUrl: String? = null
     private var playPos = 0L; private var playReady = true; private var triedHls = false
     private var audioDone = false; private var subDone = false; private var retryAttempt = 0
-    private var mediaId = 0; private var baseTitle = "Nightflix"
+    private var mediaId = 0; private var baseTitle = "Netflix"
     private var epLabel: String? = null; private var posterUrl: String? = null; private var isSeries = false
     private var epQueue: List<PlayerEpItem> = emptyList(); private var nextEp: PlayerEpItem? = null
     private var switching = false; private var nextDismissed = false; private var cdRunning = false
@@ -95,7 +95,7 @@ class PlayerActivity : AppCompatActivity() {
                 { cancelCd(false); nextEp?.let(::switchEp) },
                 { cancelCd(true) },
                 { retryAttempt = 0; retryPlayback(true) },
-                { vis -> binding.playerView.subtitleView?.setBottomPaddingFraction(if (vis) 0.25f else 0.08f) },
+                { vis -> binding.playerView.subtitleView?.setBottomPaddingFraction(if (vis) 0.26f else 0.08f) },
                 { PlayerPipHelper.setBrightness(this, it) },
                 { PlayerPipHelper.setVolume(audio, it) },
                 { PlayerPipHelper.getBrightness(this) },
@@ -122,7 +122,7 @@ class PlayerActivity : AppCompatActivity() {
             ui.speedValue = 1.0f; ui.speedLabel = "1.0x"; ui.resizeLabel = "Fit"; ui.qualityLabel = "HD"
         }
         streamUrl = src.getStringExtra(EXTRA_STREAM_URL).orEmpty().trim(); dataUrl = null; mediaId = id
-        val raw = src.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Nightflix" }
+        val raw = src.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Netflix" }
         baseTitle = raw.replace(EP_SUFFIX_RX, "").trim().ifBlank { raw }
         epLabel = src.getStringExtra(EXTRA_EPISODE_LABEL)?.takeIf { it.isNotBlank() }
         posterUrl = src.getStringExtra(EXTRA_POSTER_URL)?.takeIf { it.isNotBlank() }
@@ -208,6 +208,8 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onStart() { super.onStart(); initPlayer(); handler.post(poller) }
+    override fun onResume() { super.onResume(); if (!ui.inPipMode) PlayerTrackPrefs.hideSystemBars(this); PlayerPipHelper.styleSubtitles(binding.playerView) }
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus && !ui.inPipMode) PlayerTrackPrefs.hideSystemBars(this) }
     override fun onPause() { player?.let { saveProgress(it) }; super.onPause() }
     override fun finish() { player?.let { saveProgress(it) }; super.finish() }
     override fun onStop() { handler.removeCallbacks(poller); handler.removeCallbacks(retryRun); super.onStop(); releasePlayer() }
