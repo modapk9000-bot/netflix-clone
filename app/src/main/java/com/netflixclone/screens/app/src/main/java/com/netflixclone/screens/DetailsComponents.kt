@@ -287,6 +287,16 @@ private fun ActionBtn(lbl: String, hi: Boolean, onClick: () -> Unit, icon: @Comp
 @Composable
 private fun RatePillOpt(lbl: String, active: Boolean, onClick: () -> Unit, icon: @Composable () -> Unit) {
     Column(Modifier.clip(RoundedCornerShape(18.dp)).background(if (active) Color(0x28FFFFFF) else Color.Transparent).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.height(26.dp), Alignment.Center) { icon() }
+        Spacer(Modifier.height(5.dp))
+        Text(lbl, color = Color.White, fontSize = 11.5.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+    }
+}
+
+@Composable
+internal fun DetailsTabBtn(lbl: String, sel: Boolean, onClick: () -> Unit) {
+    var f by remember { mutableStateOf(false) }
+    Column(Modifier.width(IntrinsicSize.Max).graphicsLayer { val s = if (f) 1.04f else 1f; scaleX = s; scaleY = s }.onFocusChanged { f = it.isFocused }.clickable(onClick = onClick).padding(bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().height(3.5.dp).background(if (sel) Color(0xFFE50914) else Color.Transparent))
         Spacer(Modifier.height(10.dp))
         Text(lbl, color = if (sel || f) Color.White else Color(0xFF8C8C96), fontSize = 15.sp, fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.SemiBold, maxLines = 1)
