@@ -140,7 +140,7 @@ internal fun RepoListCard(repo: SavedRepo, dlCount: Int, totCount: Int, onOpen: 
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF1A1A20)), Alignment.Center) {
-                if (!repo.iconUrl.isNullOrBlank()) AsyncImage(repo.iconUrl, repo.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                if (!repo.iconUrl.isNullOrBlank()) AsyncImage(rememberSizedImageReq(repo.iconUrl, 44.dp, 44.dp, allowRgb565 = false, crossfadeMs = 100), repo.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 else Icon(if (hasErr) Icons.Filled.Warning else Icons.Filled.Star, null, tint = if (hasErr) Color(0xFFF59E0B) else Color(0xFFD0D0DA), modifier = Modifier.size(21.dp))
             }
             Spacer(Modifier.width(14.dp))
@@ -180,7 +180,7 @@ internal fun RepoPluginCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF1A1A20)), Alignment.Center) {
-                if (!item.iconUrl.isNullOrBlank()) AsyncImage(item.iconUrl, item.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                if (!item.iconUrl.isNullOrBlank()) AsyncImage(rememberSizedImageReq(item.iconUrl, 44.dp, 44.dp, allowRgb565 = false, crossfadeMs = 100), item.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 else Icon(Icons.Filled.PlayArrow, null, tint = if (isDone) Color.White else Color(0xFF9A9AA8), modifier = Modifier.size(22.dp))
             }
             Spacer(Modifier.width(14.dp))
