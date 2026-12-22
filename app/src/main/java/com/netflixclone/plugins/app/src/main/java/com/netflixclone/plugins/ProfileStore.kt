@@ -125,6 +125,8 @@ object ProfileStore {
                 else app.deleteSharedPreferences(prefName)
             }
         }
+        NotificationReadStore.clearForProfile(app, pid)
+        WatchHistoryStore.invalidateCache()
     }
 
     fun avatarColors(profile: UserProfile): Pair<Color, Color> = resolveClassicPreset(profile).let { it.top to it.bot }
