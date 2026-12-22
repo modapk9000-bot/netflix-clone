@@ -41,6 +41,11 @@ import java.io.File
 internal fun NotificationsSheet(act: FragmentActivity, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val items = remember { PluginRepository.getPopularCachedItems(14) }
+    val metaVer = PluginRepository.metaVersion
+    LaunchedEffect(items) {
+        val ids = items.mapNotNull { m -> when (m) { is Media.Movie -> m.id; is Media.Tv -> m.id; else -> null } }
+        if (ids.isNotEmpty()) PluginRepository.prefillMissingMeta(act, ids)
+    }
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
         OverlayTopBar("Notifications", onClose)
         if (items.isEmpty()) {
@@ -53,9 +58,11 @@ internal fun NotificationsSheet(act: FragmentActivity, onClose: () -> Unit) {
                         is Media.Tv -> Triple(m.id, m.name, m.posterPath)
                         else -> Triple(0, "", null)
                     }
-                    val qm = remember(id) { PluginRepository.getQuickMeta(act, id) }
-                    val realTitle = qm?.title?.takeIf { it.isNotBlank() } ?: rawT.takeIf { it.isNotBlank() && !it.equals("Netflix", true) }
-                    val thumb = PluginRepository.toBackdropUrl(poster) ?: poster
+                    val apiName = remember(id) { PluginRepository.getCachedItem(id)?.apiName }
+                    val qm = remember(id, metaVer) { PluginRepository.getQuickMeta(act, id) }
+                    val realTitle = qm?.title?.takeIf { PluginRepository.isRealTitle(it, apiName) }
+                        ?: rawT.takeIf { PluginRepository.isRealTitle(it, apiName) }
+                    val thumb = PluginRepository.toBackdropUrl(qm?.backdropUrl ?: poster) ?: poster
                     var f by remember { mutableStateOf(false) }
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFF14141C))
@@ -69,7 +76,8 @@ internal fun NotificationsSheet(act: FragmentActivity, onClose: () -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text("New Arrival", color = Color(0xFFE50914), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             if (!realTitle.isNullOrBlank()) Text(realTitle, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-                            Text("Now streaming on Netflix", color = Color(0xFF9A9AA8), fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp))
+                            else Box(Modifier.padding(top = 5.dp, bottom = 2.dp).fillMaxWidth(0.7f).height(13.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFF262632)))
+                            Text(if (qm?.year != null) "${qm.year}  •  Now streaming" else "Now streaming on Nightflix", color = Color(0xFF9A9AA8), fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp))
                         }
                     }
                 }
@@ -243,4 +251,3 @@ private fun OverlayTopBar(title: String, onClose: () -> Unit) {
         Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
     }
 }
-
