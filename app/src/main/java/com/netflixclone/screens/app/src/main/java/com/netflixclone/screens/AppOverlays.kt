@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -47,13 +49,26 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
         OverlayTopBar("Downloads", onClose)
         if (list.isNotEmpty()) {
-            val failCnt = list.count { it.status == DownloadStore.ST_FAILED && DownloadStore.progressMap[it.key] == null }
-            val actCnt = list.count { DownloadStore.progressMap[it.key]?.let { p -> p.percent >= 0 } == true }
+            val qCnt = list.count { val p = DownloadStore.progressMap[it.key]; p?.status == "Queued" || (p == null && it.status == DownloadStore.ST_QUEUED) }
+            val actCnt = list.count { val p = DownloadStore.progressMap[it.key]; (p != null && p.percent >= 0 && p.status != "Queued") || (p == null && it.status == DownloadStore.ST_DOWNLOADING) }
+            val failCnt = list.count { val p = DownloadStore.progressMap[it.key]; (p != null && p.percent < 0) || (p == null && it.status == DownloadStore.ST_FAILED) }
             val meta = buildList {
                 add("${done.size} offline${if (totalSz.isNotBlank()) " • $totalSz" else ""}")
-                if (actCnt > 0) add("$actCnt active"); if (failCnt > 0) add("$failCnt failed")
+                if (actCnt > 0) add("$actCnt active")
+                if (qCnt > 0) add("$qCnt queued")
+                if (failCnt > 0) add("$failCnt failed")
             }.joinToString("  •  ")
-            Text(meta, color = Color(0xFF9A9AA8), fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text(meta, color = Color(0xFF9A9AA8), fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (failCnt > 0) Box(Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFF282834)).clickable { DownloadStore.retryAllFailed(act) }.padding(horizontal = 9.dp, vertical = 4.dp)) {
+                        Text("Retry Failed", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    if (actCnt + qCnt > 1) Box(Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0x2AE50914)).clickable { DownloadStore.cancelAllActive(act) }.padding(horizontal = 9.dp, vertical = 4.dp)) {
+                        Text("Cancel All", color = Color(0xFFFF7A7A), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
         }
         if (list.isEmpty()) {
             Column(Modifier.fillMaxSize().padding(horizontal = 32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
@@ -70,10 +85,14 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
         } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(list, key = { it.key }) { item ->
                 val prog = DownloadStore.progressMap[item.key]
-                val isBusy = (prog != null && prog.percent >= 0) || (prog == null && item.status == DownloadStore.ST_DOWNLOADING)
+                val isQueued = prog?.status == "Queued" || (prog == null && item.status == DownloadStore.ST_QUEUED)
+                val isActive = !isQueued && ((prog != null && prog.percent >= 0) || (prog == null && item.status == DownloadStore.ST_DOWNLOADING))
+                val isBusy = isActive || isQueued
                 val playable = remember(item, prog, ver) { !isBusy && DownloadStore.isPlayableOffline(item) }
                 val isFailed = !isBusy && !playable
                 val sz = remember(item, ver) { if (playable) DownloadStore.actualFileBytes(item) else 0L }
+                val pct = prog?.percent?.coerceIn(0, 100) ?: 0
+                val animFrac by animateFloatAsState(if (isActive) (pct / 100f).coerceIn(0.03f, 1f) else 0f, tween(280))
                 var f by remember { mutableStateOf(false) }
 
                 Column(
@@ -82,7 +101,8 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
                         .onFocusChanged { f = it.isFocused }
                         .clickable {
                             when {
-                                isBusy -> Toast.makeText(act, prog!!.status, Toast.LENGTH_SHORT).show()
+                                isQueued -> Toast.makeText(act, "Waiting in queue...", Toast.LENGTH_SHORT).show()
+                                isActive -> Toast.makeText(act, prog?.status ?: "Downloading...", Toast.LENGTH_SHORT).show()
                                 isFailed -> DownloadStore.retry(act, item)
                                 else -> {
                                     val lbl = if (!item.episodeLabel.isNullOrBlank()) "${item.title} ${item.episodeLabel}" else item.title
@@ -105,7 +125,8 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
                             if (meta.isNotBlank()) Text(meta, color = Color(0xFFB4B4C2), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
                             val sStr = DownloadStore.formatSize(prog?.bytes?.takeIf { it > 0L } ?: sz)
                             val statusLine = when {
-                                isBusy -> listOfNotNull(prog!!.status, sStr.ifBlank { null }).joinToString(" • ")
+                                isQueued -> "Queued • waiting..."
+                                isActive -> listOfNotNull(prog?.status ?: "Starting...", sStr.ifBlank { null }).joinToString(" • ")
                                 isFailed -> prog?.status?.takeIf { it.isNotBlank() } ?: item.errorMessage.ifBlank { "Failed — tap Retry" }
                                 else -> listOfNotNull(sStr.ifBlank { null }, "Offline").joinToString(" • ")
                             }
@@ -118,12 +139,15 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
                             Icon(if (isBusy) Icons.Filled.Close else Icons.Filled.Delete, "Delete", tint = Color(0xFF9A9AA8), modifier = Modifier.size(19.dp))
                         }
                     }
-                    if (isBusy) {
+                    if (isActive) {
                         Spacer(Modifier.height(8.dp))
-                        if (prog!!.percent == 0) LinearProgressIndicator(Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(2.dp)), color = NightflixColors.Accent, backgroundColor = Color(0xFF282834))
+                        if (pct == 0) LinearProgressIndicator(Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(2.dp)), color = NightflixColors.Accent, backgroundColor = Color(0xFF282834))
                         else Box(Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF282834))) {
-                            Box(Modifier.fillMaxHeight().fillMaxWidth((prog.percent / 100f).coerceIn(0.03f, 1f)).background(NightflixColors.Accent))
+                            Box(Modifier.fillMaxHeight().fillMaxWidth(animFrac).background(NightflixColors.Accent))
                         }
+                    } else if (isQueued) {
+                        Spacer(Modifier.height(8.dp))
+                        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF282834)))
                     }
                 }
             }
