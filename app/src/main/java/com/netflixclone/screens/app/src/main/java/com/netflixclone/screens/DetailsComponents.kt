@@ -55,15 +55,30 @@ private fun TopCircle(mod: Modifier, enabled: Boolean, onClick: () -> Unit, cont
 
 @Composable
 internal fun DetailsSkeletonBlock() {
-    val a by rememberInfiniteTransition().animateFloat(0.28f, 0.65f, infiniteRepeatable(tween(750), RepeatMode.Reverse))
-    val col = Color(0xFF282834).copy(alpha = a)
+    val shift by rememberInfiniteTransition().animateFloat(0f, 1000f, infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart))
+    val shimmer = Brush.linearGradient(
+        colors = listOf(Color(0xFF1D1D25), Color(0xFF323240), Color(0xFF1D1D25)),
+        start = Offset(shift - 320f, 0f),
+        end = Offset(shift, 220f)
+    )
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(6.dp)).background(col))
-        Box(Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(6.dp)).background(col))
+        Box(Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
+        Box(Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
         Spacer(Modifier.height(4.dp))
-        Box(Modifier.fillMaxWidth(0.92f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(col))
-        Box(Modifier.fillMaxWidth(0.75f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(col))
-        Box(Modifier.fillMaxWidth(0.52f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(col))
+        Box(Modifier.fillMaxWidth(0.92f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(shimmer))
+        Box(Modifier.fillMaxWidth(0.75f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(shimmer))
+        Box(Modifier.fillMaxWidth(0.52f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(shimmer))
+        Spacer(Modifier.height(10.dp))
+        repeat(2) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(124.dp).height(70.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.fillMaxWidth(0.7f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(shimmer))
+                    Box(Modifier.fillMaxWidth(0.45f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(shimmer))
+                }
+            }
+        }
     }
 }
 
@@ -98,113 +113,104 @@ internal fun DetailsActionSection(
     onToggleList: () -> Unit, onToggleRateMenu: () -> Unit, onDismissRate: () -> Unit,
     onSelectRate: (Int) -> Unit, onShare: () -> Unit, onDownload: () -> Unit
 ) {
-    Box(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp)) {
-        if (showRateMenu) {
-            Popup(Alignment.TopCenter, IntOffset(0, -195), onDismissRate, PopupProperties(focusable = true)) {
-                Row(Modifier.shadow(20.dp, RoundedCornerShape(34.dp)).clip(RoundedCornerShape(34.dp)).background(Color(0xF5202029)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(34.dp)).padding(horizontal = 18.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RateOption("Not for me", rating == WatchHistoryStore.RATING_DISLIKE, { onSelectRate(WatchHistoryStore.RATING_DISLIKE) }) { Icon(Icons.Outlined.ThumbUp, "Not for me", tint = if (rating == WatchHistoryStore.RATING_DISLIKE) Color(0xFFE50914) else Color.White, modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = 180f }) }
-                    RateOption("I like this", rating == WatchHistoryStore.RATING_LIKE, { onSelectRate(WatchHistoryStore.RATING_LIKE) }) { Icon(if (rating == WatchHistoryStore.RATING_LIKE) Icons.Default.ThumbUp else Icons.Outlined.ThumbUp, "I like this", tint = if (rating == WatchHistoryStore.RATING_LIKE) Color(0xFF46D369) else Color.White, modifier = Modifier.size(22.dp)) }
-                    RateOption("Love this!", rating == WatchHistoryStore.RATING_LOVE, { onSelectRate(WatchHistoryStore.RATING_LOVE) }) { DoubleThumbIcon(if (rating == WatchHistoryStore.RATING_LOVE) Color(0xFFE50914) else Color.White) }
-                }
-            }
-        }
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceAround, Alignment.CenterVertically) {
-            ActionBtn("My List", false, onToggleList) { Icon(if (inMyList) Icons.Default.Check else Icons.Default.Add, "My List", tint = if (inMyList) Color(0xFF46D369) else Color.White, modifier = Modifier.size(23.dp)) }
-            val rLbl = when { showRateMenu -> "Close"; rating == WatchHistoryStore.RATING_LOVE -> "Loved"; rating == WatchHistoryStore.RATING_LIKE -> "Liked"; rating == WatchHistoryStore.RATING_DISLIKE -> "Not for me"; else -> "Rate" }
-            ActionBtn(rLbl, showRateMenu, onToggleRateMenu) {
-                when {
-                    showRateMenu -> Icon(Icons.Default.Close, "Close", tint = Color.White, modifier = Modifier.size(21.dp))
-                    rating == WatchHistoryStore.RATING_LOVE -> DoubleThumbIcon(Color(0xFFE50914))
-                    rating == WatchHistoryStore.RATING_LIKE -> Icon(Icons.Default.ThumbUp, "Liked", tint = Color(0xFF46D369), modifier = Modifier.size(21.dp))
-                    rating == WatchHistoryStore.RATING_DISLIKE -> Icon(Icons.Outlined.ThumbUp, "Disliked", tint = Color.White, modifier = Modifier.size(21.dp).graphicsLayer { rotationZ = 180f })
-                    else -> Icon(Icons.Outlined.ThumbUp, "Rate", tint = Color.White, modifier = Modifier.size(21.dp))
+    Box(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            ActionBtn("My List", inMyList, onToggleList) { Icon(if (inMyList) Icons.Default.Check else Icons.Default.Add, null, tint = if (inMyList) Color(0xFF46D369) else Color.White, modifier = Modifier.size(22.dp)) }
+            val rLbl = when (rating) { WatchHistoryStore.RATING_DISLIKE -> "Not for me"; WatchHistoryStore.RATING_LIKE -> "Liked"; WatchHistoryStore.RATING_LOVE -> "Loved"; else -> "Rate" }
+            ActionBtn(rLbl, rating != WatchHistoryStore.RATING_NONE, onToggleRateMenu) {
+                when (rating) {
+                    WatchHistoryStore.RATING_LOVE -> DoubleThumbIcon(Color(0xFFE50914))
+                    WatchHistoryStore.RATING_LIKE -> Icon(Icons.Filled.ThumbUp, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    WatchHistoryStore.RATING_DISLIKE -> Icon(Icons.Filled.ThumbUp, null, tint = Color(0xFFE50914), modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = 180f })
+                    else -> Icon(Icons.Outlined.ThumbUp, null, tint = Color.White, modifier = Modifier.size(22.dp))
                 }
             }
             ActionBtn("Share", false, onShare) { NetflixSharePlaneIcon() }
             ActionBtn(dlLabel, false, onDownload) { DlStateIcon(dlState, 20.dp) }
         }
-    }
-}
-
-@Composable
-private fun DoubleThumbIcon(tint: Color) {
-    Box(Modifier.size(25.dp), Alignment.Center) {
-        Icon(Icons.Outlined.ThumbUp, null, tint = tint.copy(alpha = 0.72f), modifier = Modifier.size(18.dp).offset(x = (-3).dp, y = (-2).dp))
-        Icon(Icons.Outlined.ThumbUp, null, tint = tint, modifier = Modifier.size(19.dp).offset(x = 3.dp, y = 2.dp))
+        if (showRateMenu) {
+            Popup(Alignment.TopCenter, IntOffset(0, -185), onDismissRate, PopupProperties(focusable = true)) {
+                Row(Modifier.clip(RoundedCornerShape(28.dp)).background(Color(0xFF23232C)).border(0.8.dp, Color(0x38FFFFFF), RoundedCornerShape(28.dp)).padding(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RateOpt("Not for me", rating == WatchHistoryStore.RATING_DISLIKE, { onSelectRate(WatchHistoryStore.RATING_DISLIKE) }) { Icon(Icons.Filled.ThumbUp, null, tint = Color.White, modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = 180f }) }
+                    RateOpt("I like this", rating == WatchHistoryStore.RATING_LIKE, { onSelectRate(WatchHistoryStore.RATING_LIKE) }) { Icon(Icons.Filled.ThumbUp, null, tint = Color.White, modifier = Modifier.size(20.dp)) }
+                    RateOpt("Love this!", rating == WatchHistoryStore.RATING_LOVE, { onSelectRate(WatchHistoryStore.RATING_LOVE) }) { DoubleThumbIcon(Color.White) }
+                }
+            }
+        }
     }
 }
 
 @Composable
 fun NetflixSharePlaneIcon(modifier: Modifier = Modifier.size(22.dp)) {
     Canvas(modifier) {
-        val sw = 1.7.dp.toPx()
-        val p = Path().apply { moveTo(2.dp.toPx(), size.height * 0.44f); lineTo(size.width - 2.dp.toPx(), 3.dp.toPx()); lineTo(size.width * 0.56f, size.height - 2.dp.toPx()); lineTo(size.width * 0.42f, size.height * 0.56f); close() }
-        drawPath(p, Color.White, style = Stroke(sw, join = StrokeJoin.Round))
-        drawLine(Color.White, Offset(size.width * 0.42f, size.height * 0.56f), Offset(size.width - 2.dp.toPx(), 3.dp.toPx()), sw, StrokeCap.Round)
+        val w = size.width; val h = size.height
+        val p = Path().apply { moveTo(w * 0.08f, h * 0.22f); lineTo(w * 0.92f, h * 0.22f); lineTo(w * 0.44f, h * 0.90f); lineTo(w * 0.36f, h * 0.50f); close() }
+        drawPath(p, Color.White, style = Stroke(1.7.dp.toPx(), join = StrokeJoin.Round))
+        drawLine(Color.White, Offset(w * 0.36f, h * 0.50f), Offset(w * 0.90f, h * 0.23f), 1.6.dp.toPx(), StrokeCap.Round)
     }
 }
 
 @Composable
-private fun RateOption(label: String, sel: Boolean, onClick: () -> Unit, icon: @Composable () -> Unit) {
-    var f by remember { mutableStateOf(false) }
-    Column(Modifier.clip(RoundedCornerShape(10.dp)).border(if (f) 1.5.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(10.dp)).onFocusChanged { f = it.isFocused }.clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        icon(); Spacer(Modifier.height(5.dp)); Text(label, color = if (sel) Color.White else Color(0xFFB8B8C2), fontSize = 11.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
+private fun DoubleThumbIcon(tint: Color) {
+    Box(Modifier.size(26.dp, 22.dp)) {
+        Icon(Icons.Filled.ThumbUp, null, tint = tint, modifier = Modifier.size(18.dp).align(Alignment.CenterStart))
+        Icon(Icons.Filled.ThumbUp, null, tint = tint, modifier = Modifier.size(18.dp).align(Alignment.CenterEnd).offset(x = 2.dp))
     }
 }
 
 @Composable
-private fun ActionBtn(label: String, circleBg: Boolean, onClick: () -> Unit, icon: @Composable () -> Unit) {
-    var f by remember { mutableStateOf(false) }
-    Column(Modifier.clip(RoundedCornerShape(10.dp)).border(if (f) 1.5.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(10.dp)).onFocusChanged { f = it.isFocused }.clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(34.dp).clip(CircleShape).background(if (circleBg) Color(0xFF2B2B36) else Color.Transparent).border(if (circleBg) 1.2.dp else 0.dp, if (circleBg) Color(0x66FFFFFF) else Color.Transparent, CircleShape), Alignment.Center) { icon() }
-        Spacer(Modifier.height(3.dp)); Text(label, color = Color(0xFFB8B8C2), fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+private fun ActionBtn(lbl: String, hi: Boolean, onClick: () -> Unit, icon: @Composable () -> Unit) {
+    Column(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        icon(); Spacer(Modifier.height(5.dp)); Text(lbl, color = if (hi) Color.White else Color(0xFFB8B8C4), fontSize = 11.5.sp, fontWeight = if (hi) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
     }
 }
 
 @Composable
-internal fun DetailsTabBtn(label: String, sel: Boolean, onClick: () -> Unit) {
-    var f by remember { mutableStateOf(false) }
-    Column(Modifier.clip(RoundedCornerShape(4.dp)).border(if (f) 1.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(4.dp)).onFocusChanged { f = it.isFocused }.clickable(onClick = onClick).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.width(68.dp).height(3.5.dp).clip(RoundedCornerShape(2.dp)).background(if (sel) Color(0xFFE50914) else Color.Transparent))
-        Spacer(Modifier.height(6.dp)); Text(label, color = if (sel) Color.White else Color(0xFF8C8C96), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+private fun RateOpt(lbl: String, active: Boolean, onClick: () -> Unit, icon: @Composable () -> Unit) {
+    Column(Modifier.clip(RoundedCornerShape(16.dp)).background(if (active) Color(0xFFE50914) else Color.Transparent).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        icon(); Spacer(Modifier.height(3.dp)); Text(lbl, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+internal fun DetailsTabBtn(lbl: String, sel: Boolean, onClick: () -> Unit) {
+    Column(Modifier.clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.width(74.dp).height(3.dp).background(if (sel) Color(0xFFE50914) else Color.Transparent)); Spacer(Modifier.height(7.dp))
+        Text(lbl, color = if (sel) Color.White else Color(0xFF8C8C96), fontSize = 14.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
     }
 }
 
 @Composable
 internal fun DetailsEpRow(idx: Int, ep: Episode, fb: String?, dlState: DownloadState, dlPct: Int, onPlay: () -> Unit, onDownload: () -> Unit) {
     val num = ep.episode ?: (idx + 1); val name = ep.name?.ifBlank { null } ?: "Episode $num"
-    var f by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clip(RoundedCornerShape(8.dp)).border(if (f) 1.5.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(8.dp)).onFocusChanged { f = it.isFocused }.clickable(onClick = onPlay).padding(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(120.dp).height(68.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1A1A22))) {
-                AsyncImage(ep.posterUrl ?: fb, name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.3f))
-                Box(Modifier.align(Alignment.Center).size(30.dp).clip(CircleShape).background(Color(0xAA000000)).border(1.dp, Color.White, CircleShape), Alignment.Center) { Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
+    Column(Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(124.dp).height(70.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1D1D24))) {
+                AsyncImage(ep.posterUrl?.takeIf { it.isNotBlank() } ?: fb, name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                Box(Modifier.align(Alignment.Center).size(30.dp).clip(CircleShape).background(Color(0xAA000000)).border(1.2.dp, Color.White, CircleShape), Alignment.Center) { Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("$num. $name", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                ep.runTime?.takeIf { it > 0 }?.let { Text("${it}m", color = Color(0xFF9A9AA6), fontSize = 12.sp) }
+                ep.runTime?.takeIf { it > 0 }?.let { Text("${it}m", color = Color(0xFF9696A0), fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp)) }
             }
             Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onDownload), Alignment.Center) {
                 if (dlState == DownloadState.DOWNLOADING) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.dp, modifier = Modifier.size(15.dp))
-                    if (dlPct > 0) Text("$dlPct%", color = Color(0xFFE50914), fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
-                } else DlStateIcon(dlState, 19.dp)
+                    CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    if (dlPct > 0) Text("$dlPct%", color = Color(0xFFB8B8C4), fontSize = 8.5.sp)
+                } else DlStateIcon(dlState, 20.dp)
             }
         }
-        ep.description?.takeIf { it.isNotBlank() }?.let { Text(it, color = Color(0xFF9E9EA8), fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp)) }
+        ep.description?.takeIf { it.isNotBlank() }?.let { Text(it, color = Color(0xFF9E9EA8), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp)) }
     }
 }
 
 @Composable
 internal fun DetailsRecRow(row: List<Media>, onOpen: (Int, String, String?) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        row.forEach { r ->
-            val (rid, rt, rp) = when (r) { is Media.Movie -> Triple(r.id, r.title, r.posterPath); is Media.Tv -> Triple(r.id, r.name, r.posterPath); else -> Triple(0, "", null) }
-            var rf by remember { mutableStateOf(false) }
-            if (rid != 0) Box(Modifier.weight(1f).aspectRatio(0.68f).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1A1A22)).border(if (rf) 2.dp else 0.dp, if (rf) Color.White else Color.Transparent, RoundedCornerShape(6.dp)).onFocusChanged { rf = it.isFocused }.clickable { onOpen(rid, rt, rp) }) {
-                AsyncImage(rp, rt, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            } else Spacer(Modifier.weight(1f))
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        row.forEach { m ->
+            val (rid, rt, rp) = when (m) { is Media.Movie -> Triple(m.id, m.title, m.posterPath); is Media.Tv -> Triple(m.id, m.name, m.posterPath); else -> Triple(0, "", null) }
+            Box(Modifier.weight(1f).aspectRatio(0.67f).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1A1A22)).clickable { if (rid != 0) onOpen(rid, rt, rp) }) { AsyncImage(rp, rt, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         }
         repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
     }
