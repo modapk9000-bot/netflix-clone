@@ -55,9 +55,12 @@ internal val CLASSIC_PRESETS = listOf(
 )
 
 internal fun resolveClassicPreset(profile: UserProfile): ClassicAvatarPreset {
-    val idx = if (profile.iconId in CLASSIC_PRESETS.indices) profile.iconId
-    else if (profile.isKids) 8
-    else profile.colorIdx.coerceIn(0, 7)
+    val idx = when {
+        profile.isKids && !profile.explicitIcon && profile.avatarUrl == null -> 8
+        profile.iconId in CLASSIC_PRESETS.indices -> profile.iconId
+        profile.isKids -> 8
+        else -> profile.colorIdx.coerceIn(0, 7)
+    }
     return CLASSIC_PRESETS[idx]
 }
 
