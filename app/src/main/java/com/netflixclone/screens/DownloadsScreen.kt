@@ -40,6 +40,7 @@ fun DownloadsScreen() {
     val activeProfile = ProfileStore.activeProfile
     val histVer = WatchHistoryStore.version
     val tabTick = TabSignals.myNetflixTick
+    val listState = rememberLazyListState()
     var cwList by remember { mutableStateOf<List<SavedMediaEntry>>(emptyList()) }
     var myList by remember { mutableStateOf<List<SavedMediaEntry>>(emptyList()) }
     var likedList by remember { mutableStateOf<List<SavedMediaEntry>>(emptyList()) }
@@ -54,6 +55,7 @@ fun DownloadsScreen() {
     }
 
     LaunchedEffect(tabTick, activeProfile.id, histVer) { refreshAll() }
+    LaunchedEffect(activeProfile.id, cwList.firstOrNull()?.mediaId, cwList.firstOrNull()?.updatedAt) { if (cwList.isNotEmpty()) listState.animateScrollToItem(0) }
     BackHandler(enabled = seeAllTitle != null) { seeAllTitle = null }
     DisposableEffect(lifecycle) {
         val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) refreshAll() }
@@ -88,7 +90,7 @@ fun DownloadsScreen() {
                 }
             }
 
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 6.dp, bottom = 116.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+            LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 6.dp, bottom = 116.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
                 if (cwList.isNotEmpty()) item(key = "cw_section") {
                     Column(Modifier.fillMaxWidth()) {
                         SectionHdr(padX, "Continue Watching", "See All") { seeAllTitle = "Continue Watching"; seeAllItems = cwList }
