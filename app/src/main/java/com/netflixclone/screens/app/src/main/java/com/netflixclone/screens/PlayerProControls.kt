@@ -41,7 +41,7 @@ internal data class PlayerEpItem(
 }
 
 internal class PlayerUiState {
-    var title by mutableStateOf("Nightflix")
+    var title by mutableStateOf("Netflix")
     var errorMessage by mutableStateOf<String?>(null)
     var isRetrying by mutableStateOf(false)
     var subtitle by mutableStateOf<String?>(null)
@@ -187,7 +187,7 @@ internal fun NetflixPlayerOverlay(
             enter = fadeIn(tween(180)), exit = fadeOut(tween(180)),
             modifier = Modifier.fillMaxSize()
         ) {
-            Box(Modifier.fillMaxSize().background(Color(0x4D000000))) {
+            Box(Modifier.fillMaxSize().background(Color(0x28000000))) {
                 Row(
                     Modifier.fillMaxWidth().align(Alignment.TopCenter)
                         .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
@@ -223,9 +223,9 @@ internal fun NetflixPlayerOverlay(
 
                 Column(
                     Modifier.fillMaxWidth().align(Alignment.BottomCenter)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xDC000000))))
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
                         .displayCutoutPadding()
-                        .padding(horizontal = 24.dp, vertical = 12.dp)
+                        .padding(horizontal = 18.dp, vertical = 12.dp)
                 ) {
                     val activePos = if (scrubbing) scrubMs else st.positionMs
                     val remaining = (st.durationMs - activePos).coerceAtLeast(0L)
