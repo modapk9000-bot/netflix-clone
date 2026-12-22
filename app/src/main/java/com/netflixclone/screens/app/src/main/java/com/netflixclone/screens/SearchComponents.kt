@@ -13,6 +13,7 @@ import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
@@ -24,6 +25,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -160,5 +162,35 @@ internal fun SearchMicGlyph() {
         drawArc(Color(0xFFC8C8D4), 0f, 180f, false, Offset(w * 0.18f, h * 0.24f), Size(w * 0.64f, h * 0.48f), style = Stroke(sw, cap = StrokeCap.Round))
         drawLine(Color(0xFFC8C8D4), Offset(w * 0.50f, h * 0.72f), Offset(w * 0.50f, h * 0.90f), sw, StrokeCap.Round)
         drawLine(Color(0xFFC8C8D4), Offset(w * 0.32f, h * 0.90f), Offset(w * 0.68f, h * 0.90f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+internal fun SearchStatusBox(
+    title: String, body: String,
+    primaryLabel: String? = null, onPrimary: (() -> Unit)? = null,
+    secondaryLabel: String? = null, onSecondary: (() -> Unit)? = null
+) {
+    Box(Modifier.fillMaxSize().padding(horizontal = 32.dp), Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, color = Color.White, fontSize = 18.5.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Text(body, color = Color(0xFF9A9AA8), fontSize = 13.5.sp, lineHeight = 19.sp, textAlign = TextAlign.Center)
+            if (!primaryLabel.isNullOrBlank() && onPrimary != null) {
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    Modifier.height(40.dp).clip(RoundedCornerShape(8.dp)).background(Color.White).clickable(onClick = onPrimary).padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (primaryLabel == "Retry") Icon(Icons.Default.Refresh, null, tint = Color.Black, modifier = Modifier.size(17.dp))
+                    Text(primaryLabel, color = Color.Black, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            if (!secondaryLabel.isNullOrBlank() && onSecondary != null) {
+                Text(
+                    secondaryLabel, color = Color(0xFFD0D0DC), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onSecondary).padding(horizontal = 14.dp, vertical = 7.dp)
+                )
+            }
+        }
     }
 }
