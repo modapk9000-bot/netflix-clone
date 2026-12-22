@@ -18,8 +18,13 @@ import okhttp3.Interceptor
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 data class PluginMediaItem(val id: Int, val title: String, val url: String, val apiName: String, val posterUrl: String?, val type: TvType, val year: Int? = null)
+data class SearchOutcome(
+    val items: List<Media>, val failedCount: Int = 0, val timedOutCount: Int = 0,
+    val queriedCount: Int = 0, val isOffline: Boolean = false, val errorDetail: String? = null
+)
 data class QuickMediaMeta(val title: String, val year: Int?, val isSeries: Boolean, val ratingText: String?, val tags: List<String>, val posterUrl: String?, val backdropUrl: String?, val plot: String? = null)
 data class ResolvedPluginContent(
     val title: String, val plot: String?, val year: Int?, val isSeries: Boolean, val movieDataUrl: String?, val episodes: List<Episode>,
@@ -151,28 +156,45 @@ object PluginRepository {
         }
     }
 
-    suspend fun searchAllPluginsProgressive(
+    suspend fun searchAllPluginsWithStatus(
         context: Context, query: String, providerName: String? = null, onPartial: suspend (List<Media>) -> Unit
-    ): List<Media> = withContext(Dispatchers.IO) {
-        val q = query.trim(); if (q.isBlank()) return@withContext emptyList()
-        val ctx = ctxOrNull(context) ?: return@withContext emptyList()
+    ): SearchOutcome = withContext(Dispatchers.IO) {
+        val q = query.trim(); if (q.isBlank()) return@withContext SearchOutcome(emptyList())
+        val ctx = ctxOrNull(context) ?: return@withContext SearchOutcome(emptyList(), errorDetail = "Context unavailable")
+        if (!isDeviceOnline(ctx)) return@withContext SearchOutcome(emptyList(), isOffline = true, errorDetail = "No internet connection")
         val mgr = PluginManager.getInstance(ctx); val activeName = mgr.getSelectedProviderName()
         val all = mgr.getActiveApis().sortedBy { if (it.name.equals(activeName, true)) 0 else 1 }
         val apis = if (!providerName.isNullOrBlank()) all.filter { it.name.equals(providerName, true) } else all.take(8)
+        if (apis.isEmpty()) return@withContext SearchOutcome(emptyList(), errorDetail = "No active streaming sources enabled")
+
         val merged = LinkedHashMap<Int, Media>(); val emitLock = Mutex()
+        val failed = AtomicInteger(0); val timedOut = AtomicInteger(0)
+        val errors = Collections.synchronizedList(mutableListOf<String>())
         supervisorScope {
             apis.map { api -> async {
-                val hits = try { withTimeoutOrNull(8_000L) { api.search(q) }.orEmpty().mapNotNull { mapItem(api, it) } }
-                catch (ce: CancellationException) { throw ce }
-                catch (t: Throwable) { lastPluginError = (t.cause ?: t).message; emptyList() }
+                val hits = try {
+                    val raw = withTimeoutOrNull(8_000L) { api.search(q) }
+                    if (raw == null) { timedOut.incrementAndGet(); errors.add("${api.name}: timed out"); emptyList() }
+                    else raw.mapNotNull { mapItem(api, it) }
+                } catch (ce: CancellationException) { throw ce }
+                catch (t: Throwable) {
+                    failed.incrementAndGet()
+                    val msg = (t.cause ?: t).message ?: t.javaClass.simpleName
+                    lastPluginError = msg; errors.add("${api.name}: $msg"); emptyList()
+                }
                 if (hits.isNotEmpty()) {
+                    currentCoroutineContext().ensureActive()
                     val snap = emitLock.withLock { hits.forEach { m -> merged.putIfAbsent(idOf(m), m) }; merged.values.toList() }
-                    withContext(Dispatchers.Main) { onPartial(snap) }
+                    withContext(Dispatchers.Main) { currentCoroutineContext().ensureActive(); onPartial(snap) }
                 }
             } }.awaitAll()
         }
-        merged.values.toList()
+        SearchOutcome(merged.values.toList(), failed.get(), timedOut.get(), apis.size, false, errors.firstOrNull())
     }
+
+    suspend fun searchAllPluginsProgressive(
+        context: Context, query: String, providerName: String? = null, onPartial: suspend (List<Media>) -> Unit
+    ): List<Media> = searchAllPluginsWithStatus(context, query, providerName, onPartial).items
 
     suspend fun searchAllPlugins(context: Context, query: String, providerName: String? = null): List<Media> =
         searchAllPluginsProgressive(context, query, providerName) {}
