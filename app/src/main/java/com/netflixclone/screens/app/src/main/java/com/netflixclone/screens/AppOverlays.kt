@@ -91,14 +91,25 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val ver = DownloadStore.version
     val list = remember(ver) { DownloadStore.getAll(act) }
+    val done = remember(list, ver) { list.filter { DownloadStore.isPlayableOffline(it) } }
+    val totalSz = remember(done) { DownloadStore.formatSize(done.sumOf { DownloadStore.actualFileBytes(it) }) }
 
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
         OverlayTopBar("Downloads", onClose)
+        if (list.isNotEmpty()) {
+            val failCnt = list.count { it.status == DownloadStore.ST_FAILED && DownloadStore.progressMap[it.key] == null }
+            val actCnt = list.count { DownloadStore.progressMap[it.key]?.let { p -> p.percent >= 0 } == true }
+            val meta = buildList {
+                add("${done.size} offline${if (totalSz.isNotBlank()) " • $totalSz" else ""}")
+                if (actCnt > 0) add("$actCnt active"); if (failCnt > 0) add("$failCnt failed")
+            }.joinToString("  •  ")
+            Text(meta, color = Color(0xFF9A9AA8), fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp))
+        }
         if (list.isEmpty()) {
             Column(Modifier.fillMaxSize().padding(horizontal = 32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                 Box(Modifier.size(116.dp).clip(CircleShape).background(Color(0xFF1A1A1A)), Alignment.Center) { NetflixDownloadIcon(Modifier.size(48.dp)) }
                 Spacer(Modifier.height(24.dp))
-                Text("Never be without Netflix", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                Text("Never be without Nightflix", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(14.dp))
                 Text("Download shows and movies so you'll never be without something to watch — even when you're offline.", color = Color(0xFF999999), fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(26.dp))
@@ -106,60 +117,62 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
                     Text("See What You Can Download", color = Color.Black, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
-        } else {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(list, key = { it.key }) { item ->
-                    val prog = DownloadStore.progressMap[item.key]
-                    val localFile = remember(item.localPath, prog, ver) { item.localPath.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() && it.length() > 0L } }
-                    val isBusy = prog != null && prog.percent >= 0
-                    val savedBytes = remember(item.fileBytes, localFile, ver) {
-                        item.fileBytes.takeIf { it > 0L } ?: when {
-                            localFile == null -> 0L
-                            localFile.name.equals("master.m3u8", true) -> localFile.parentFile?.listFiles()?.sumOf { it.length() } ?: 0L
-                            else -> localFile.length()
+        } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(list, key = { it.key }) { item ->
+                val prog = DownloadStore.progressMap[item.key]
+                val isBusy = (prog != null && prog.percent >= 0) || (prog == null && item.status == DownloadStore.ST_DOWNLOADING)
+                val playable = remember(item, prog, ver) { !isBusy && DownloadStore.isPlayableOffline(item) }
+                val isFailed = !isBusy && !playable
+                val sz = remember(item, ver) { if (playable) DownloadStore.actualFileBytes(item) else 0L }
+                var f by remember { mutableStateOf(false) }
+
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFF14141C))
+                        .border(if (f) 1.5.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
+                        .onFocusChanged { f = it.isFocused }
+                        .clickable {
+                            when {
+                                isBusy -> Toast.makeText(act, prog!!.status, Toast.LENGTH_SHORT).show()
+                                isFailed -> DownloadStore.retry(act, item)
+                                else -> {
+                                    val lbl = if (!item.episodeLabel.isNullOrBlank()) "${item.title} ${item.episodeLabel}" else item.title
+                                    PlayerActivity.start(act, lbl, Uri.fromFile(File(item.localPath)).toString(), mediaId = item.mediaId, episodeLabel = item.episodeLabel, posterUrl = item.posterUrl, isSeries = item.isSeries)
+                                }
+                            }
+                        }.padding(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.width(120.dp).height(68.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1E1E28))) {
+                            AsyncImage(item.backdropUrl ?: item.posterUrl, item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.35f))
+                            Box(Modifier.align(Alignment.Center).size(30.dp).clip(CircleShape).background(Color(0xAA000000)).border(1.dp, Color.White, CircleShape), Alignment.Center) {
+                                Icon(if (isFailed) Icons.Filled.Refresh else Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(item.title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val meta = listOfNotNull(item.episodeLabel, item.qualityLabel.ifBlank { null }, if (item.audioLabels.size > 1) "${item.audioLabels.size} Audio" else null, item.downloadedByProfileName.ifBlank { null }).joinToString("  •  ")
+                            if (meta.isNotBlank()) Text(meta, color = Color(0xFFB4B4C2), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                            val sStr = DownloadStore.formatSize(prog?.bytes?.takeIf { it > 0L } ?: sz)
+                            val statusLine = when {
+                                isBusy -> listOfNotNull(prog!!.status, sStr.ifBlank { null }).joinToString(" • ")
+                                isFailed -> prog?.status?.takeIf { it.isNotBlank() } ?: item.errorMessage.ifBlank { "Failed — tap Retry" }
+                                else -> listOfNotNull(sStr.ifBlank { null }, "Offline").joinToString(" • ")
+                            }
+                            Text(statusLine, color = if (isFailed) Color(0xFFFF6B6B) else if (playable) Color(0xFF46D369) else Color(0xFF9A9AA8), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                        }
+                        if (isFailed) Box(Modifier.padding(end = 4.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF282834)).clickable { DownloadStore.retry(act, item) }.padding(horizontal = 9.dp, vertical = 6.dp)) {
+                            Text("Retry", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Box(Modifier.size(34.dp).clip(CircleShape).clickable { DownloadStore.remove(act, item.key) }, Alignment.Center) {
+                            Icon(if (isBusy) Icons.Filled.Close else Icons.Filled.Delete, "Delete", tint = Color(0xFF9A9AA8), modifier = Modifier.size(19.dp))
                         }
                     }
-                    var f by remember { mutableStateOf(false) }
-                    Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFF14141C))
-                            .border(if (f) 1.5.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
-                            .onFocusChanged { f = it.isFocused }
-                            .clickable {
-                                if (isBusy) { Toast.makeText(act, prog!!.status, Toast.LENGTH_SHORT).show(); return@clickable }
-                                val label = if (!item.episodeLabel.isNullOrBlank()) "${item.title} ${item.episodeLabel}" else item.title
-                                val playUri = if (localFile != null) Uri.fromFile(localFile).toString() else item.streamUrl
-                                PlayerActivity.start(act, label, playUri, mediaId = item.mediaId, episodeLabel = item.episodeLabel, posterUrl = item.posterUrl, isSeries = item.isSeries)
-                            }.padding(10.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.width(120.dp).height(68.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1E1E28))) {
-                                AsyncImage(item.backdropUrl ?: item.posterUrl, item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.35f))
-                                Box(Modifier.align(Alignment.Center).size(30.dp).clip(CircleShape).background(Color(0xAA000000)).border(1.dp, Color.White, CircleShape), Alignment.Center) { Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(item.title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val meta = listOfNotNull(item.episodeLabel, item.qualityLabel).joinToString("  •  ")
-                                if (meta.isNotBlank()) Text(meta, color = Color(0xFFB4B4C2), fontSize = 11.5.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
-                                val sizeStr = DownloadStore.formatSize(prog?.bytes?.takeIf { it > 0L } ?: savedBytes)
-                                val statusLine = when {
-                                    prog != null -> listOfNotNull(prog.status, sizeStr.ifBlank { null }).joinToString(" • ")
-                                    localFile != null -> listOfNotNull(sizeStr.ifBlank { null }, "Offline").joinToString(" • ")
-                                    else -> "Saved"
-                                }
-                                Text(statusLine, color = if (prog?.percent == -1) Color(0xFFFF6B6B) else if (localFile != null && prog == null) Color(0xFF46D369) else Color(0xFF9A9AA8), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-                            }
-                            Box(Modifier.size(34.dp).clip(CircleShape).clickable { DownloadStore.remove(act, item.key) }, Alignment.Center) { Icon(if (isBusy) Icons.Filled.Close else Icons.Filled.Delete, "Delete", tint = Color(0xFF9A9AA8), modifier = Modifier.size(19.dp)) }
-                        }
-                        if (isBusy) {
-                            Spacer(Modifier.height(8.dp))
-                            if (prog!!.percent == 0) {
-                                LinearProgressIndicator(Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(2.dp)), color = Color(0xFFE50914), backgroundColor = Color(0xFF282834))
-                            } else {
-                                Box(Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF282834))) {
-                                    Box(Modifier.fillMaxHeight().fillMaxWidth((prog.percent / 100f).coerceIn(0.03f, 1f)).background(Color(0xFFE50914)))
-                                }
-                            }
+                    if (isBusy) {
+                        Spacer(Modifier.height(8.dp))
+                        if (prog!!.percent == 0) LinearProgressIndicator(Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(2.dp)), color = Color(0xFFE50914), backgroundColor = Color(0xFF282834))
+                        else Box(Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF282834))) {
+                            Box(Modifier.fillMaxHeight().fillMaxWidth((prog.percent / 100f).coerceIn(0.03f, 1f)).background(Color(0xFFE50914)))
                         }
                     }
                 }
