@@ -26,6 +26,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
@@ -37,6 +39,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Precision
+import kotlin.math.roundToInt
 
 @Composable
 internal fun NetflixProfileEditorScreen(
@@ -275,7 +281,7 @@ private fun NetflixChooseIconScreen(
                             Column(Modifier.width(tileDp).graphicsLayer { val s = if (f) 1.06f else 1f; scaleX = s; scaleY = s }.onFocusChanged { f = it.isFocused }.clickable { focus.clearFocus(); kb?.hide(); onPickShowIcon(icon) }, horizontalAlignment = Alignment.CenterHorizontally) {
                                 Box(Modifier.size(tileDp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF1A1A22)).border(if (sel || f) 2.dp else 0.dp, if (sel || f) Color.White else Color.Transparent, RoundedCornerShape(8.dp)), Alignment.Center) {
                                     Text(icon.name.take(2).uppercase(), color = Color(0xFF5A5A68), fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                                    AsyncImage(icon.url, icon.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                    val icCtx = LocalContext.current; val icDen = LocalDensity.current; val icPx = remember(tileDp, icDen) { with(icDen) { tileDp.toPx() }.roundToInt().coerceIn(64, 360) }; val icReq = remember(icon.url, icPx) { ImageRequest.Builder(icCtx).data(icon.url).size(icPx, icPx).precision(Precision.INEXACT).allowRgb565(false).memoryCachePolicy(CachePolicy.ENABLED).diskCachePolicy(CachePolicy.ENABLED).crossfade(100).build() }; AsyncImage(icReq, icon.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                                     if (sel) IconCheckBadge(Modifier.align(Alignment.BottomEnd))
                                 }
                                 Text(icon.name, color = Color(0xFFB4B4C0), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp))
