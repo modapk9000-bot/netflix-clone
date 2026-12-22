@@ -12,12 +12,16 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.runtime.*
@@ -33,7 +37,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,7 +60,13 @@ object TabSignals {
     var activeOverlay by mutableStateOf<String?>(null)
     var myNetflixTargetCenter by mutableStateOf<Offset?>(null)
     var myNetflixTargetSizePx by mutableStateOf(0f)
+    var categoryOptions by mutableStateOf<List<Pair<Int, String>>>(emptyList())
+    var selectedCategory by mutableStateOf<String?>(null)
+    internal var onCategorySelected: ((Int, String?) -> Unit)? = null
     internal var switcher: ((Int) -> Unit)? = null
+    fun openCategories(items: List<Pair<Int, String>>, current: String?, onPick: (Int, String?) -> Unit) {
+        categoryOptions = items; selectedCategory = current; onCategorySelected = onPick; activeOverlay = "categories"
+    }
     fun openTab(index: Int) { switcher?.invoke(index) }
     fun openOverlay(name: String?) { activeOverlay = name }
     fun openCast(ctx: Context) {
@@ -117,6 +129,7 @@ class BottomNavActivity : BaseActivity() {
                 "notifications" -> NotificationsSheet(this) { TabSignals.activeOverlay = null }
                 "downloads" -> DownloadsSheet(this) { TabSignals.activeOverlay = null }
                 "settings" -> ProfileSettingsSheet(this) { TabSignals.activeOverlay = null }
+                "categories" -> CategoriesFullScreenOverlay(TabSignals.categoryOptions, TabSignals.selectedCategory, { TabSignals.activeOverlay = null }) { idx, lbl -> TabSignals.activeOverlay = null; TabSignals.onCategorySelected?.invoke(idx, lbl) }
             }
         }
     }
@@ -255,5 +268,51 @@ fun NetflixBellIcon(modifier: Modifier = Modifier.size(21.dp)) {
         }
         drawPath(p, Color.White, style = Stroke(sw, join = StrokeJoin.Round))
         drawArc(Color.White, 0f, 180f, false, Offset(mx - 2.dp.toPx(), size.height * 0.72f), Size(4.dp.toPx(), 3.8.dp.toPx()), style = Stroke(sw, cap = StrokeCap.Round))
+    }
+}
+
+@Composable
+private fun CategoriesFullScreenOverlay(
+    cats: List<Pair<Int, String>>,
+    selected: String?,
+    onClose: () -> Unit,
+    onPick: (Int, String?) -> Unit
+) {
+    BackHandler(onBack = onClose)
+    Box(Modifier.fillMaxSize().background(Color(0xF506060A)).clickable(onClick = onClose)) {
+        LazyColumn(
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
+            contentPadding = PaddingValues(top = 56.dp, bottom = 112.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(22.dp)
+        ) {
+            item(key = "cat_home") {
+                val isHome = selected == null
+                Text(
+                    "Home",
+                    color = if (isHome) Color.White else Color(0xFF9E9EA8),
+                    fontSize = if (isHome) 22.sp else 19.sp,
+                    fontWeight = if (isHome) FontWeight.ExtraBold else FontWeight.Medium,
+                    modifier = Modifier.clickable { onPick(0, null) }.padding(horizontal = 24.dp, vertical = 4.dp)
+                )
+            }
+            items(cats, key = { "c_${it.first}_${it.second}" }) { (i, t) ->
+                val isSel = selected.equals(t, true)
+                Text(
+                    t,
+                    color = if (isSel) Color.White else Color(0xFFD0D0DA),
+                    fontSize = if (isSel) 20.sp else 18.sp,
+                    fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable { onPick(i, t) }.padding(horizontal = 24.dp, vertical = 2.dp)
+                )
+            }
+        }
+        Box(
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 26.dp)
+                .size(52.dp).clip(CircleShape).background(Color.White).clickable(onClick = onClose),
+            Alignment.Center
+        ) { Icon(Icons.Filled.Close, "Close", tint = Color.Black, modifier = Modifier.size(26.dp)) }
     }
 }
