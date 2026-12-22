@@ -9,9 +9,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
+import android.media.AudioManager
 import android.os.Build
 import android.util.Rational
+import android.content.pm.ActivityInfo
 import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.Canvas
@@ -32,10 +35,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import kotlin.math.roundToInt
 import com.netflixclone.plugins.PluginRepository
 import com.netflixclone.plugins.SubtitleStyleStore
 import com.netflixclone.plugins.WatchHistoryStore
@@ -51,6 +57,49 @@ internal object PlayerPipHelper {
     fun isSupported(act: AppCompatActivity): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             act.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    fun configurePlayerWindow(act: AppCompatActivity) {
+        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            act.window.attributes = act.window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        act.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    fun resolveDataUrlForRetry(
+        ctx: Context, mediaId: Int, isSeries: Boolean, epLabel: String?, queue: List<PlayerEpItem>
+    ): String? {
+        if (mediaId == 0) return null
+        val det = PluginRepository.getCachedDetailsOrDisk(ctx, mediaId)
+        return if (isSeries) {
+            queue.firstOrNull { it.tag.equals(epLabel, true) }?.dataUrl
+                ?: det?.episodes?.let { PlayerTrackPrefs.toEpisodeItems(it) }?.firstOrNull { it.tag.equals(epLabel, true) }?.dataUrl
+        } else det?.movieDataUrl
+    }
+
+    fun setBrightness(act: AppCompatActivity, f: Float): Float =
+        f.coerceIn(0.02f, 1f).also { act.window.attributes = act.window.attributes.apply { screenBrightness = it } }
+
+    fun getBrightness(act: AppCompatActivity): Float =
+        act.window.attributes.screenBrightness.takeIf { it in 0f..1f } ?: 0.5f
+
+    fun setVolume(audio: AudioManager, f: Float): Float {
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        return (f * max).roundToInt().coerceIn(0, max).also { audio.setStreamVolume(AudioManager.STREAM_MUSIC, it, 0) }.toFloat() / max
+    }
+
+    fun getVolume(audio: AudioManager): Float =
+        audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+
+    fun onStateReady(ui: PlayerUiState) {
+        ui.errorMessage = null; ui.isRetrying = false
+        val h = ui.hudText
+        if (h != null && (h.startsWith("Connection dropped") || h.startsWith("Loading "))) {
+            ui.hudSticky = false; ui.hudText = null
+        }
+    }
 
     fun styleSubtitles(playerView: PlayerView) {
         SubtitleStyleStore.applyTo(playerView.context, playerView.subtitleView)
@@ -139,11 +188,82 @@ internal object PlayerPipHelper {
         KeyEvent.KEYCODE_DPAD_RIGHT -> if (p != null) { p.seekTo((p.currentPosition + 10_000L).coerceAtMost(p.duration.takeIf { it > 0L } ?: Long.MAX_VALUE)); ui.pingControls(true); true } else false
         KeyEvent.KEYCODE_MEDIA_NEXT -> if (hasNext) { onNext(); true } else false
         KeyEvent.KEYCODE_BACK -> when {
+            ui.errorMessage != null -> { onFinish(); true }
             ui.isLocked -> { ui.showUnlockPill = true; true }
+            ui.showSpeedStrip -> { ui.showSpeedStrip = false; ui.pingControls(true); true }
             ui.showNextCard -> { onCancelNext(); true }
             else -> { onFinish(); true }
         }
         else -> false
+    }
+
+    private fun httpStatusCode(err: PlaybackException): Int? {
+        var cur: Throwable? = err
+        while (cur != null) {
+            if (cur is HttpDataSource.InvalidResponseCodeException) return cur.responseCode
+            cur = cur.cause
+        }
+        return null
+    }
+
+    fun isAuthOrExpiredError(err: PlaybackException): Boolean {
+        val code = httpStatusCode(err) ?: return false
+        return code == 403 || code == 404 || code == 410
+    }
+
+    fun isRecoverableNetworkError(err: PlaybackException): Boolean {
+        val http = httpStatusCode(err)
+        if (http != null) return http == 429 || http in 500..599
+        return when (err.errorCode) {
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+            PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+            PlaybackException.ERROR_CODE_TIMEOUT -> true
+            else -> false
+        }
+    }
+
+    sealed class ErrorAction {
+        object TryHls : ErrorAction()
+        data class AutoRetry(val delayMs: Long, val attempt: Int) : ErrorAction()
+        data class RefreshLink(val attempt: Int) : ErrorAction()
+        data class ShowError(val message: String) : ErrorAction()
+    }
+
+    fun decideErrorAction(
+        err: PlaybackException, isOffline: Boolean, isHls: Boolean, triedHls: Boolean, retryAttempt: Int, mediaId: Int
+    ): ErrorAction {
+        val cErr = err.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+            err.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+        if (!isOffline && !isHls && !triedHls && cErr) return ErrorAction.TryHls
+        if (!isOffline && isRecoverableNetworkError(err) && retryAttempt < 3) {
+            val next = retryAttempt + 1
+            val wait = when (next) { 1 -> 1500L; 2 -> 3000L; else -> 5000L }
+            return ErrorAction.AutoRetry(wait, next)
+        }
+        if (!isOffline && isAuthOrExpiredError(err) && retryAttempt < 1 && mediaId != 0) {
+            return ErrorAction.RefreshLink(retryAttempt + 1)
+        }
+        return ErrorAction.ShowError(formatPlaybackError(err, isOffline))
+    }
+
+    fun formatPlaybackError(err: PlaybackException, isOffline: Boolean): String {
+        val http = httpStatusCode(err)
+        return when {
+            isOffline -> "Offline file couldn't be played. Try removing and downloading it again."
+            http == 403 || http == 410 -> "Stream link expired (HTTP $http). Tap Retry to refresh."
+            http == 404 -> "Stream not found (HTTP 404). Tap Retry to try refreshing."
+            http != null && http >= 500 -> "Server error (HTTP $http). Tap Retry in a moment."
+            err.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                err.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                err.errorCode == PlaybackException.ERROR_CODE_TIMEOUT ->
+                "Connection interrupted. Check your network and tap Retry."
+            err.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                err.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ->
+                "Unsupported or corrupted stream format."
+            else -> "Playback error (${err.errorCodeName}). Tap Retry to reconnect."
+        }
     }
 
     fun buildStartIntent(
