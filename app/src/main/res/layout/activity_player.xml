@@ -11,8 +11,10 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="@color/black"
+        app:keep_content_on_player_reset="true"
         app:resize_mode="fit"
         app:show_buffering="never"
+        app:shutter_background_color="@android:color/black"
         app:use_controller="false" />
 
     <androidx.compose.ui.platform.ComposeView
