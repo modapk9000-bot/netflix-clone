@@ -59,7 +59,7 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
             Column(Modifier.fillMaxSize().padding(horizontal = 32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                 Box(Modifier.size(116.dp).clip(CircleShape).background(Color(0xFF1A1A1A)), Alignment.Center) { NetflixDownloadIcon(Modifier.size(48.dp)) }
                 Spacer(Modifier.height(24.dp))
-                Text("Never be without Nightflix", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                Text("Never be without Netflix", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(14.dp))
                 Text("Download shows and movies so you'll never be without something to watch — even when you're offline.", color = Color(0xFF999999), fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(26.dp))
