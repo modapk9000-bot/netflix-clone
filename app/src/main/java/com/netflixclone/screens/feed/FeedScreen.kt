@@ -1,6 +1,5 @@
 package com.netflixclone.screens.feed
 
-import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.Configuration
 import androidx.compose.foundation.background
@@ -92,6 +91,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     var cwList by remember(activeProfileId, histVer) { mutableStateOf(WatchHistoryStore.getContinueWatching(act)) }
     var myList by remember(activeProfileId, histVer) { mutableStateOf(WatchHistoryStore.getMyList(act)) }
     var pullRefreshing by remember { mutableStateOf(false) }
+    var showSourceSheet by remember { mutableStateOf(false) }
     var loadedSig by remember { mutableStateOf<String?>(null) }
     var ambient by remember { mutableStateOf(Color(0xFF28283B)) }
 
@@ -142,19 +142,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
             act.startActivity(Intent(act, PluginsActivity::class.java))
             return
         }
-        val opts = providers + "Manage Extensions..."
-        AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Switch Home Source")
-            .setItems(opts.toTypedArray()) { _, i ->
-                if (i < providers.size) {
-                    val chosen = providers[i]
-                    pm.setSelectedProviderName(chosen)
-                    PluginRepository.clearCrashState(act)
-                    loadProv(chosen, force = true)
-                } else {
-                    act.startActivity(Intent(act, PluginsActivity::class.java))
-                }
-            }.show()
+        showSourceSheet = true
     }
 
     LaunchedEffect(Unit) {
@@ -316,6 +304,27 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                 }
             }
         )
+
+        if (showSourceSheet) {
+            val opts = providers + "Manage Extensions..."
+            val selIdx = providers.indexOfFirst { it.equals(selProv, true) }
+            NightflixOptionSheet(
+                title = "Switch Home Source",
+                subtitle = "Choose which extension powers Home & New & Hot",
+                options = opts,
+                selectedIndex = selIdx,
+                onDismiss = { showSourceSheet = false }
+            ) { i ->
+                showSourceSheet = false
+                if (i < providers.size) {
+                    val chosen = providers[i]
+                    pm.setSelectedProviderName(chosen)
+                    PluginRepository.clearCrashState(act)
+                    loadProv(chosen, force = true)
+                } else {
+                    act.startActivity(Intent(act, PluginsActivity::class.java))
+                }
+            }
+        }
     }
 }
-
