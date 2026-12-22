@@ -59,7 +59,7 @@ internal fun FeedErrorBox(
                 Text("You're offline", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
                 Text(
                     if (downloadCount > 0) "No internet connection. Watch your $downloadCount downloaded title${if (downloadCount == 1) "" else "s"} offline."
-                    else "Connect to the internet to browse Nightflix, or check your saved downloads.",
+                    else "Connect to the internet to browse Netflix, or check your saved downloads.",
                     color = Color(0xFFA0A0AC), fontSize = 13.5.sp, lineHeight = 19.sp, textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(6.dp))
