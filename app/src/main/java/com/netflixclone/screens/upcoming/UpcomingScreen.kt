@@ -49,6 +49,7 @@ import coil.compose.AsyncImage
 import com.netflixclone.data.FeedItem
 import com.netflixclone.data_models.Media
 import com.netflixclone.plugins.*
+import com.netflixclone.plugins.rememberSizedImageReq
 import com.netflixclone.screens.*
 import kotlinx.coroutines.launch
 
@@ -74,59 +75,67 @@ fun UpcomingScreen() {
     val density = LocalDensity.current
     val statusTop = remember(isTv, density) { if (isTv) 8.dp else { val id = act.resources.getIdentifier("status_bar_height", "dimen", "android"); with(density) { if (id > 0) act.resources.getDimensionPixelSize(id).toDp() else 28.dp } } }
 
+    val pm = remember { PluginManager.getInstance(act) }
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
     val tabTick = TabSignals.newHotTick
     val histVer = WatchHistoryStore.version
     val profileId = ProfileStore.activeProfile.id
     val metaVer = PluginRepository.metaVersion
-    var activeTab by remember { mutableStateOf(HOT_TABS.first().id) }
+
+    var activeTab by remember { mutableStateOf("watching") }
     var rows by remember { mutableStateOf<List<FeedItem.HorizontalList>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     var listVer by remember(histVer, profileId) { mutableStateOf(histVer) }
-    val listState = rememberLazyListState()
-    val pullState = rememberPullRefreshState(refreshing, {
-        refreshing = true; scope.launch { PluginRepository.init(act); rows = PluginRepository.fetchHomeRows(act, forceRefresh = true).filterIsInstance<FeedItem.HorizontalList>(); refreshing = false; listVer++ }
-    })
 
-    LaunchedEffect(tabTick) {
-        PluginRepository.init(act)
-        if (rows.isEmpty()) loading = true
-        rows = PluginRepository.fetchHomeRows(act).filterIsInstance<FeedItem.HorizontalList>()
-        loading = false; listVer++
+    fun loadCatalog(force: Boolean = false) {
+        val prov = pm.getSelectedProviderName()
+        if (rows.isEmpty() || force) loading = true
+        errorMsg = null
+        scope.launch {
+            val data = PluginRepository.fetchHomeRows(act, prov, forceRefresh = force)
+            val lists = data.filterIsInstance<FeedItem.HorizontalList>()
+            if (lists.isNotEmpty()) rows = lists
+            else if (rows.isEmpty()) errorMsg = PluginRepository.lastPluginError ?: "No titles available for this source."
+            loading = false; refreshing = false
+        }
     }
 
+    LaunchedEffect(tabTick, profileId) { listState.scrollToItem(0); loadCatalog(force = false) }
     LaunchedEffect(activeTab) { listState.scrollToItem(0) }
-
     DisposableEffect(lifecycle) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) listVer++ }
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) { listVer = WatchHistoryStore.version; if (rows.isEmpty()) loadCatalog(false) } }
         lifecycle.lifecycle.addObserver(obs); onDispose { lifecycle.lifecycle.removeObserver(obs) }
     }
 
+    val pullState = rememberPullRefreshState(refreshing, { refreshing = true; loadCatalog(force = true) })
+    val isTop10 = activeTab == "top_movies" || activeTab == "top_tv"
     val items = remember(rows, activeTab, metaVer) {
-        val all = rows.flatMap { r -> r.data.map { r.title to it } }.distinctBy { mediaId(it.second) }
-        fun isShow(rt: String, m: Media): Boolean {
-            PluginRepository.getQuickMeta(act, mediaId(m))?.let { return it.isSeries }
-            val t = rt.lowercase()
-            return m is Media.Tv || (TV_HINTS.any { t.contains(it) } && !MOV_HINTS.any { t.contains(it) })
-        }
-        when (activeTab) {
+        if (rows.isEmpty()) emptyList()
+        else when (activeTab) {
             "top_movies" -> {
-                val exact = rows.filter { r -> val t = r.title.lowercase(); (t.contains("top 10") || t.contains("top ten")) && (t.contains("movie") || t.contains("film")) }
-                    .flatMap { r -> r.data.map { r.title to it } }.distinctBy { mediaId(it.second) }
-                if (exact.isNotEmpty()) exact.take(10) else all.filter { (rt, m) -> !isShow(rt, m) }.ifEmpty { all }.take(10)
+                val movs = rows.flatMap { r -> r.data.map { r.title to it } }.filter { (_, m) ->
+                    val id = mediaId(m); val q = if (id != 0) PluginRepository.getQuickMeta(act, id) else null
+                    m is Media.Movie && q?.isSeries != true
+                }.distinctBy { mediaId(it.second) }.take(10)
+                movs.ifEmpty { rows.flatMap { r -> r.data.map { r.title to it } }.distinctBy { mediaId(it.second) }.take(10) }
             }
             "top_tv" -> {
-                val exact = rows.filter { r -> val t = r.title.lowercase(); (t.contains("top 10") || t.contains("top ten")) && (t.contains("show") || t.contains("tv") || t.contains("series")) }
-                    .flatMap { r -> r.data.map { r.title to it } }.distinctBy { mediaId(it.second) }
-                if (exact.isNotEmpty()) exact.take(10) else all.filter { (rt, m) -> isShow(rt, m) }.ifEmpty { all }.take(10)
+                val shows = rows.flatMap { r -> r.data.map { r.title to it } }.filter { (rt, m) ->
+                    val id = mediaId(m); val q = if (id != 0) PluginRepository.getQuickMeta(act, id) else null
+                    val low = rt.lowercase()
+                    m is Media.Tv || q?.isSeries == true || (TV_HINTS.any { low.contains(it) } && !MOV_HINTS.any { low.contains(it) })
+                }.distinctBy { mediaId(it.second) }.take(10)
+                shows.ifEmpty { rows.flatMap { r -> r.data.map { r.title to it } }.distinctBy { mediaId(it.second) }.take(10) }
             }
             "trending" -> {
-                val tr = rows.filter { it.title.contains("trending", true) || it.title.contains("popular", true) || it.title.contains("new on", true) }
-                    .flatMap { r -> r.data.map { r.title to it } }.distinctBy { mediaId(it.second) }
-                tr.ifEmpty { all.asReversed() }.take(18)
+                val trend = rows.filter { it.title.contains("trend", true) || it.title.contains("popular", true) || it.title.contains("hot", true) || it.title.contains("top", true) }
+                val src = trend.ifEmpty { rows }
+                src.flatMap { r -> r.data.map { r.title to it } }.distinctBy { mediaId(it.second) }.take(24)
             }
-            else -> all.take(20)
+            else -> rows.flatMap { r -> r.data.map { r.title to it } }.distinctBy { mediaId(it.second) }.take(28)
         }
     }
 
@@ -134,61 +143,57 @@ fun UpcomingScreen() {
         if (items.isNotEmpty()) PluginRepository.prefillMissingMeta(act, items.map { mediaId(it.second) })
     }
 
-    val isTop10 = activeTab == "top_movies" || activeTab == "top_tv"
-    val padX = if (isTv) 24.dp else 16.dp
+    val padX = if (isTv) 24.dp else 14.dp
+    val cols = if (isTv) 2 else 1
 
-    fun openDetails(m: Media) {
-        val (id, t, p) = mediaTriple(m)
-        if (id != 0 && PluginRepository.isPluginMedia(id)) PluginDetailsActivity.start(act, id, t, p) else handleFeedItemClick(act, m)
-    }
-
-    Column(Modifier.fillMaxSize().background(Color.Black).padding(top = statusTop)) {
-        Row(Modifier.fillMaxWidth().height(54.dp).padding(horizontal = padX), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Text("New & Hot", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                HotIconBtn({ TabSignals.openCast(act) }) { NetflixCastIcon() }
-                HotIconBtn({ TabSignals.openOverlay("downloads") }) { NetflixDownloadIcon() }
-                HotIconBtn({ act.startActivity(Intent(act, SearchActivity::class.java)) }) { Icon(Icons.Filled.Search, "Search", tint = Color.White, modifier = Modifier.size(22.dp)) }
+    Box(Modifier.fillMaxSize().background(Color.Black).pullRefresh(pullState, enabled = !isTv).padding(top = statusTop)) {
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = padX), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text("New & Hot", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    HotIconBtn({ TabSignals.openCast(act) }) { NetflixCastIcon() }
+                    HotIconBtn({ TabSignals.openOverlay("downloads") }) { NetflixDownloadIcon() }
+                    HotIconBtn({ act.startActivity(Intent(act, SearchActivity::class.java)) }) { Icon(Icons.Filled.Search, "Search", tint = Color.White, modifier = Modifier.size(22.dp)) }
+                }
             }
-        }
 
-        LazyRow(contentPadding = PaddingValues(horizontal = padX, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(HOT_TABS) { _, tab ->
-                val sel = activeTab == tab.id; var foc by remember { mutableStateOf(false) }
-                val shape = RoundedCornerShape(50)
-                Box(
-                    Modifier.height(35.dp).graphicsLayer { val s = if (foc) 1.06f else 1f; scaleX = s; scaleY = s }
-                        .clip(shape).background(if (sel) Color.White else Color(0x28FFFFFF))
-                        .border(if (foc) 1.8.dp else 0.8.dp, if (foc) Color.White else Color(0x36FFFFFF), shape)
-                        .onFocusChanged { foc = it.isFocused }.clickable { activeTab = tab.id }.padding(horizontal = 14.dp),
-                    Alignment.Center
-                ) { Text(tab.label, color = if (sel) Color.Black else Color.White, fontSize = 12.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold) }
+            LazyRow(contentPadding = PaddingValues(horizontal = padX, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(HOT_TABS, key = { _, t -> t.id }) { _, tab ->
+                    val sel = tab.id == activeTab; var f by remember { mutableStateOf(false) }
+                    Box(
+                        Modifier.height(34.dp).graphicsLayer { val s = if (f) 1.06f else 1f; scaleX = s; scaleY = s }
+                            .clip(RoundedCornerShape(50)).background(if (sel) Color.White else Color(0x26FFFFFF))
+                            .border(if (f) 2.dp else 0.8.dp, if (f || sel) Color.White else Color(0x42FFFFFF), RoundedCornerShape(50))
+                            .onFocusChanged { f = it.isFocused }.clickable { activeTab = tab.id }.padding(horizontal = 14.dp),
+                        Alignment.Center
+                    ) { Text(tab.label, color = if (sel) Color.Black else Color.White, fontSize = 12.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1) }
+                }
             }
-        }
 
-        Box(Modifier.weight(1f).fillMaxWidth().pullRefresh(pullState, enabled = !isTv)) {
             when {
-                loading && items.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.5.dp) }
-                items.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) { Text("Pull down to refresh catalog", color = Color(0xFF9A9AA6), fontSize = 14.sp) }
-                else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = padX, end = padX, top = 8.dp, bottom = 114.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                    if (isTv) {
-                        itemsIndexed(items.chunked(2), key = { idx, _ -> "tv_${activeTab}_$idx" }) { rIdx, pair ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                pair.forEachIndexed { cIdx, (rt, m) ->
-                                    Box(Modifier.weight(1f)) { NewHotCard(act, m, rt, if (isTop10) rIdx * 2 + cIdx + 1 else null, listVer, { handleFeedPlayClick(act, m) }, { openDetails(m) }) { listVer++ } }
+                loading && items.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.8.dp) }
+                items.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth().padding(28.dp), Alignment.Center) { Text(errorMsg ?: "No updates right now.", color = Color(0xFF9A9AA8), fontSize = 14.sp) }
+                else -> LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = padX, end = padX, top = 8.dp, bottom = 116.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    itemsIndexed(items.chunked(cols), key = { idx, row -> "${activeTab}_${idx}_${mediaId(row.first().second)}" }) { rIdx, row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            row.forEachIndexed { cIdx, (rt, m) ->
+                                val (id, rawT, p) = mediaTriple(m)
+                                val apiName = PluginRepository.getCachedItem(id)?.apiName
+                                val qTitle = PluginRepository.getQuickMeta(act, id)?.title
+                                val openTitle = qTitle?.takeIf { PluginRepository.isRealTitle(it, apiName) } ?: rawT.takeIf { PluginRepository.isRealTitle(it, apiName) }.orEmpty()
+                                Box(Modifier.weight(1f)) {
+                                    NewHotCard(act, m, rt, if (isTop10) rIdx * cols + cIdx + 1 else null, listVer, { handleFeedPlayClick(act, m) }, {
+                                        if (id != 0 && PluginRepository.isPluginMedia(id)) PluginDetailsActivity.start(act, id, openTitle, p) else handleFeedItemClick(act, m)
+                                    }) { listVer = WatchHistoryStore.version }
                                 }
-                                if (pair.size == 1) Spacer(Modifier.weight(1f))
                             }
-                        }
-                    } else {
-                        itemsIndexed(items, key = { i, (_, m) -> "${activeTab}_${mediaId(m)}_$i" }) { idx, (rt, m) ->
-                            NewHotCard(act, m, rt, if (isTop10) idx + 1 else null, listVer, { handleFeedPlayClick(act, m) }, { openDetails(m) }) { listVer++ }
+                            repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
             }
-            PullRefreshIndicator(refreshing, pullState, Modifier.align(Alignment.TopCenter), Color(0xFF16161E), Color(0xFFE50914))
         }
+        PullRefreshIndicator(refreshing, pullState, Modifier.align(Alignment.TopCenter), Color(0xFF16161E), Color(0xFFE50914))
     }
 }
 
@@ -213,7 +218,8 @@ private fun NewHotCard(act: FragmentActivity, media: Media, rowLabel: String, ra
             .onFocusChanged { cardF = it.isFocused }.clickable(onClick = onOpen)
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF181822))) {
-            AsyncImage(backdrop, realTitle ?: rowLabel, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.35f))
+            val thumbReq = rememberSizedImageReq(backdrop, 384.dp, 216.dp, allowRgb565 = true, crossfadeMs = 120)
+            AsyncImage(thumbReq, realTitle ?: rowLabel, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.35f))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x22000000), Color.Transparent, Color(0xCC101016)))))
             if (rank != null) {
                 Box(Modifier.align(Alignment.TopStart).padding(10.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFFE50914)).padding(horizontal = 8.dp, vertical = 3.dp)) {
