@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,8 +28,71 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+
+private val NETFLIX_SPEEDS = listOf(
+    0.5f to "0.5x",
+    0.75f to "0.75x",
+    1.0f to "1x",
+    1.25f to "1.25x",
+    1.5f to "1.5x",
+    2.0f to "2x"
+)
+
+@Composable
+internal fun NetflixSpeedStrip(
+    currentSpeed: Float,
+    onPick: (Float, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Box(
+        Modifier.fillMaxSize().background(Color(0x99000000))
+            .clickable(remember { MutableInteractionSource() }, null, onClick = onDismiss),
+        Alignment.BottomCenter
+    ) {
+        Column(
+            Modifier.fillMaxWidth().displayCutoutPadding().padding(horizontal = 24.dp, vertical = 22.dp)
+                .clip(RoundedCornerShape(16.dp)).background(Color(0xF214141C))
+                .border(0.8.dp, Color(0x30FFFFFF), RoundedCornerShape(16.dp))
+                .clickable(remember { MutableInteractionSource() }, null) {}
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Playback Speed", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Box(Modifier.fillMaxWidth().height(54.dp), Alignment.Center) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 28.dp).height(2.dp).background(Color(0x3DFFFFFF)))
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    NETFLIX_SPEEDS.forEach { (sp, lbl) ->
+                        val sel = abs(sp - currentSpeed) < 0.01f
+                        Column(
+                            Modifier.clip(RoundedCornerShape(10.dp))
+                                .clickable { onPick(sp, if (sp == 1.0f) "1.0x" else lbl); onDismiss() }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                Modifier.size(if (sel) 18.dp else 11.dp).clip(CircleShape)
+                                    .background(if (sel) Color(0xFFE50914) else Color(0xFF9A9AA8))
+                                    .border(if (sel) 2.5.dp else 0.dp, Color.White, CircleShape)
+                            )
+                            Text(
+                                if (sp == 1.0f) "1x (Normal)" else lbl,
+                                color = if (sel) Color.White else Color(0xFFB4B4C2),
+                                fontSize = 12.sp,
+                                fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun NetflixScrubBar(
@@ -217,7 +281,7 @@ internal fun NextEpisodeGlyph() {
 @Composable
 internal fun UpNextOverlayCard(label: String, countdown: Int, bottomPaddingDp: Int, modifier: Modifier, onNext: () -> Unit, onCancel: () -> Unit) {
     Column(
-        modifier.padding(end = 22.dp, bottom = bottomPaddingDp.dp)
+        modifier.displayCutoutPadding().padding(end = 22.dp, bottom = bottomPaddingDp.dp)
             .width(248.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xEB12121A))
             .border(0.8.dp, Color(0x36FFFFFF), RoundedCornerShape(12.dp)).padding(14.dp)
     ) {
