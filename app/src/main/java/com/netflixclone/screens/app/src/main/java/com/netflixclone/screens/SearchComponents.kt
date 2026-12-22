@@ -104,12 +104,16 @@ internal fun NetflixTopSearchRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(Modifier.width(136.dp).height(76.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1A1A22))) {
-            AsyncImage(thumbUrl, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.25f))
+            AsyncImage(thumbUrl, title.ifBlank { "Recommended" }, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.25f))
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotBlank()) Text(subtitle, color = Color(0xFF8E8E98), fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp))
+            if (title.isNotBlank()) {
+                Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            } else {
+                Box(Modifier.fillMaxWidth(0.72f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFF262632)))
+            }
+            if (subtitle.isNotBlank()) Text(subtitle, color = Color(0xFF8E8E98), fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
         }
         Box(
             Modifier.size(38.dp).clip(CircleShape).background(Color(0x22FFFFFF))
