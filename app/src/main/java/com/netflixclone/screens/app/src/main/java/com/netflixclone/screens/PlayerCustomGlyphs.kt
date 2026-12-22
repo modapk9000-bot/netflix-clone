@@ -10,7 +10,12 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.CircularProgressIndicator
+import androidx.compose.material.Icon
 import androidx.compose.material.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,6 +31,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
@@ -293,6 +299,57 @@ internal fun UpNextOverlayCard(label: String, countdown: Int, bottomPaddingDp: I
             }
             Box(Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFF282834)).clickable(onClick = onCancel).padding(horizontal = 12.dp, vertical = 8.dp)) {
                 Text("Cancel", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PlayerErrorOverlay(
+    message: String,
+    isRetrying: Boolean,
+    onRetry: () -> Unit,
+    onBack: () -> Unit
+) {
+    Box(
+        Modifier.fillMaxSize().background(Color(0xDD08080C))
+            .displayCutoutPadding().padding(horizontal = 32.dp),
+        Alignment.Center
+    ) {
+        Column(
+            Modifier.widthIn(max = 420.dp).clip(RoundedCornerShape(16.dp))
+                .background(Color(0xF515151E))
+                .border(0.8.dp, Color(0x2EFFFFFF), RoundedCornerShape(16.dp))
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Playback Interrupted", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Text(message, color = Color(0xFFB4B4C2), fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
+            if (isRetrying) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
+                    CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.4.dp, modifier = Modifier.size(20.dp))
+                    Text("Reconnecting...", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
+                    Row(
+                        Modifier.height(40.dp).clip(RoundedCornerShape(8.dp)).background(Color.White)
+                            .clickable(onClick = onRetry).padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Filled.Refresh, null, tint = Color.Black, modifier = Modifier.size(17.dp))
+                        Text("Retry", color = Color.Black, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Row(
+                        Modifier.height(40.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF282834))
+                            .clickable(onClick = onBack).padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Filled.ArrowBack, null, tint = Color.White, modifier = Modifier.size(17.dp))
+                        Text("Go Back", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
     }
