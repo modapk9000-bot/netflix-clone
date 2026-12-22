@@ -117,6 +117,14 @@ object NotificationReadStore {
         if (changed) bumpMain()
     }
 
+    fun invalidateCache() {
+        synchronized(lock) {
+            cachedName = null
+            cachedIds = LinkedHashSet()
+        }
+        bumpMain()
+    }
+
     fun clearForProfile(ctx: Context, pid: String) {
         val name = if (pid.isBlank() || pid == "1") PREF_BASE else "${PREF_BASE}_$pid"
         synchronized(lock) {
