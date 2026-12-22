@@ -14,6 +14,7 @@ import com.netflixclone.data_models.Media
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okhttp3.Interceptor
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -35,6 +36,7 @@ object PluginRepository {
     @Volatile private var lastProv: String? = null
     @Volatile var lastStreamHeaders: Map<String, String> = emptyMap()
     @Volatile var lastSubtitles: List<SubtitleFile> = emptyList()
+    @Volatile var lastVideoInterceptor: Interceptor? = null
     var metaVersion by mutableStateOf(0); private set
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -229,7 +231,9 @@ object PluginRepository {
             }
             val ok = links.filter { it.url.startsWith("http", true) && it.type != ExtractorLinkType.TORRENT && it.type != ExtractorLinkType.MAGNET && !it.url.endsWith(".torrent", true) }.distinctBy { it.url }.sortedByDescending { it.quality }
             if (ok.isEmpty()) return@withContext Result.failure(IllegalStateException("No stream"))
-            val f = ok.first(); lastStreamHeaders = buildMap { putAll(f.headers); if (f.referer.isNotBlank() && !containsKey("Referer")) put("Referer", f.referer) }
+            val f = ok.first()
+            lastStreamHeaders = buildMap { putAll(f.headers); if (f.referer.isNotBlank() && !containsKey("Referer")) put("Referer", f.referer) }
+            lastVideoInterceptor = runCatching { api.getVideoInterceptor(f) }.getOrNull()
             Result.success(ok)
         } catch (t: Throwable) { Result.failure(IllegalStateException((t.cause ?: t).message ?: "Stream error")) }
     }
