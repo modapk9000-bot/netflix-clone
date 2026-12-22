@@ -37,6 +37,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,6 +49,7 @@ import androidx.fragment.app.Fragment
 import com.netflixclone.R
 import com.netflixclone.databinding.ActivityBottomNavBinding
 import com.netflixclone.plugins.ManageProfilesOverlay
+import com.netflixclone.plugins.NotificationReadStore
 import com.netflixclone.plugins.PluginRepository
 import com.netflixclone.plugins.ProfileAvatarBox
 import com.netflixclone.plugins.ProfileStore
@@ -258,16 +260,29 @@ fun NetflixDownloadIcon(modifier: Modifier = Modifier.size(21.dp)) {
 }
 
 @Composable
-fun NetflixBellIcon(modifier: Modifier = Modifier.size(21.dp)) {
-    Canvas(modifier) {
-        val sw = 1.7.dp.toPx(); val mx = size.width / 2f
-        val p = Path().apply {
-            moveTo(mx - 5.2.dp.toPx(), size.height * 0.72f); lineTo(mx - 5.2.dp.toPx(), size.height * 0.42f)
-            cubicTo(mx - 5.2.dp.toPx(), size.height * 0.14f, mx + 5.2.dp.toPx(), size.height * 0.14f, mx + 5.2.dp.toPx(), size.height * 0.42f)
-            lineTo(mx + 5.2.dp.toPx(), size.height * 0.72f); lineTo(mx + 7.2.dp.toPx(), size.height * 0.78f); lineTo(mx - 7.2.dp.toPx(), size.height * 0.78f); close()
+fun NetflixBellIcon(modifier: Modifier = Modifier.size(21.dp), showBadge: Boolean = true) {
+    val ctx = LocalContext.current
+    val nVer = NotificationReadStore.version
+    val pId = ProfileStore.activeProfile.id
+    val mVer = PluginRepository.metaVersion
+    val tab = TabSignals.activeTab
+    val unread = remember(nVer, pId, mVer, tab, showBadge) {
+        showBadge && NotificationReadStore.hasUnread(ctx, NotificationReadStore.notificationIds())
+    }
+    Box(modifier, Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val sw = 1.7.dp.toPx(); val mx = size.width / 2f
+            val p = Path().apply {
+                moveTo(mx - 5.2.dp.toPx(), size.height * 0.72f); lineTo(mx - 5.2.dp.toPx(), size.height * 0.42f)
+                cubicTo(mx - 5.2.dp.toPx(), size.height * 0.14f, mx + 5.2.dp.toPx(), size.height * 0.14f, mx + 5.2.dp.toPx(), size.height * 0.42f)
+                lineTo(mx + 5.2.dp.toPx(), size.height * 0.72f); lineTo(mx + 7.2.dp.toPx(), size.height * 0.78f); lineTo(mx - 7.2.dp.toPx(), size.height * 0.78f); close()
+            }
+            drawPath(p, Color.White, style = Stroke(sw, join = StrokeJoin.Round))
+            drawArc(Color.White, 0f, 180f, false, Offset(mx - 2.dp.toPx(), size.height * 0.72f), Size(4.dp.toPx(), 3.8.dp.toPx()), style = Stroke(sw, cap = StrokeCap.Round))
         }
-        drawPath(p, Color.White, style = Stroke(sw, join = StrokeJoin.Round))
-        drawArc(Color.White, 0f, 180f, false, Offset(mx - 2.dp.toPx(), size.height * 0.72f), Size(4.dp.toPx(), 3.8.dp.toPx()), style = Stroke(sw, cap = StrokeCap.Round))
+        if (unread) {
+            Box(Modifier.align(Alignment.TopEnd).offset(x = 1.dp, y = (-1).dp).size(8.dp).clip(CircleShape).background(Color(0xFFE50914)).border(1.2.dp, Color.Black, CircleShape))
+        }
     }
 }
 
