@@ -15,6 +15,7 @@ import com.netflixclone.plugins.CloudStreamNetwork
 import com.netflixclone.plugins.DownloadStore
 import com.netflixclone.plugins.PluginRepository
 import com.netflixclone.plugins.ProfileStore
+import java.util.concurrent.TimeUnit
 
 @OptIn(UnstableApi::class)
 internal object PlayerTrackPrefs {
@@ -99,12 +100,16 @@ internal object PlayerTrackPrefs {
             if (wantLbl.isEmpty() && wantLang.isEmpty()) {
                 aDone = true
             } else if (hasAudio) {
-                findBestTrack(tracks, C.TRACK_TYPE_AUDIO, wantLbl, wantLang)?.let { (g, idx) ->
-                    b.clearOverridesOfType(C.TRACK_TYPE_AUDIO).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-                        .addOverride(TrackSelectionOverride(g.mediaTrackGroup, idx))
-                    changed = true
+                val match = findBestTrack(tracks, C.TRACK_TYPE_AUDIO, wantLbl, wantLang)
+                if (match != null) {
+                    val (g, idx, _) = match
+                    if (!g.isTrackSelected(idx)) {
+                        b.clearOverridesOfType(C.TRACK_TYPE_AUDIO).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                            .addOverride(TrackSelectionOverride(g.mediaTrackGroup, idx))
+                        changed = true
+                    }
+                    aDone = true
                 }
-                aDone = true
             }
         }
 
@@ -120,12 +125,16 @@ internal object PlayerTrackPrefs {
                 "on" -> if (hasSub) {
                     val wantLbl = p.getString(K_SUB_LBL, "").orEmpty().trim()
                     val wantLang = p.getString(K_SUB_LANG, "").orEmpty().trim()
-                    findBestTrack(tracks, C.TRACK_TYPE_TEXT, wantLbl, wantLang)?.let { (g, idx) ->
-                        b.clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                            .addOverride(TrackSelectionOverride(g.mediaTrackGroup, idx))
-                        changed = true
+                    val match = findBestTrack(tracks, C.TRACK_TYPE_TEXT, wantLbl, wantLang)
+                    if (match != null) {
+                        val (g, idx, score) = match
+                        if (!g.isTrackSelected(idx)) {
+                            b.clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                .addOverride(TrackSelectionOverride(g.mediaTrackGroup, idx))
+                            changed = true
+                        }
+                        if (score >= 70) sDone = true
                     }
-                    sDone = true
                 }
             }
         }
@@ -134,11 +143,11 @@ internal object PlayerTrackPrefs {
         return aDone to sDone
     }
 
-    private fun findBestTrack(tracks: Tracks, type: Int, wantLbl: String, wantLang: String): Pair<Tracks.Group, Int>? {
+    private fun findBestTrack(tracks: Tracks, type: Int, wantLbl: String, wantLang: String): Triple<Tracks.Group, Int, Int>? {
         val wl = wantLbl.lowercase(); val wc = wantLang.lowercase().substringBefore('-').substringBefore('_')
         val wAlias = LANG_ALIASES[wc] ?: LANG_ALIASES.entries.firstOrNull { wl.contains(it.value) }?.value.orEmpty()
         val wCode = wc.ifBlank { LANG_ALIASES.entries.firstOrNull { wl.contains(it.value) }?.key.orEmpty() }
-        var best: Pair<Tracks.Group, Int>? = null
+        var best: Triple<Tracks.Group, Int, Int>? = null
         var bestScore = 0
         tracks.groups.filter { it.type == type }.forEach { grp ->
             for (i in 0 until grp.length) {
@@ -154,7 +163,7 @@ internal object PlayerTrackPrefs {
                     wl.length >= 3 && cl.contains(wl) -> 50
                     else -> 0
                 }
-                if (score > bestScore) { bestScore = score; best = grp to i }
+                if (score > bestScore) { bestScore = score; best = Triple(grp, i, score) }
             }
         }
         return best
@@ -189,7 +198,7 @@ internal object PlayerTrackPrefs {
         return b.build()
     }
 
-    fun createExoPlayer(act: AppCompatActivity, extraUa: String?, extraRef: String?): ExoPlayer {
+    fun createExoPlayer(act: AppCompatActivity, extraUa: String?, extraRef: String?, isOffline: Boolean = false): ExoPlayer {
         val hdrs = mutableMapOf<String, String>()
         PluginRepository.lastStreamHeaders.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank() && !k.equals("Host", true)) hdrs[k] = v }
         val uaKey = hdrs.keys.firstOrNull { it.equals("User-Agent", true) }
@@ -198,7 +207,9 @@ internal object PlayerTrackPrefs {
         extraRef?.takeIf { it.isNotBlank() }?.let { hdrs["Referer"] = it }
 
         val clientBuilder = CloudStreamNetwork.getClient(act).newBuilder()
-        PluginRepository.lastVideoInterceptor?.let { clientBuilder.addInterceptor(it) }
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+        if (!isOffline) PluginRepository.lastVideoInterceptor?.let { clientBuilder.addInterceptor(it) }
         val okFactory = OkHttpDataSource.Factory(clientBuilder.build()).setUserAgent(ua)
         if (hdrs.isNotEmpty()) okFactory.setDefaultRequestProperties(hdrs)
         return ExoPlayer.Builder(act).setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(act, okFactory)))
