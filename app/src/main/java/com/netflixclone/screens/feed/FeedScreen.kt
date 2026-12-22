@@ -262,7 +262,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
             }
             showError -> {
                 val dlVer = DownloadStore.version
-                val dlCount = remember(dlVer) { DownloadStore.getAll(act).size }
+                val dlCount = remember(dlVer) { DownloadStore.getCompletedCount(act) }
                 FeedErrorBox(
                     sourceName = selProv ?: "source",
                     errorMsg = errorMsg,
@@ -318,3 +318,4 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
         )
     }
 }
+
