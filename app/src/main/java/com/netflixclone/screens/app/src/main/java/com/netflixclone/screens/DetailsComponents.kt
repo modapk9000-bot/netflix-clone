@@ -1,5 +1,6 @@
 package com.netflixclone.screens
 
+import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -15,7 +16,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
@@ -29,10 +32,7 @@ import androidx.compose.ui.window.PopupProperties
 import coil.compose.AsyncImage
 import com.lagradost.cloudstream3.Episode
 import com.netflixclone.data_models.Media
-import com.netflixclone.plugins.DownloadState
-import com.netflixclone.plugins.PluginRepository
-import com.netflixclone.plugins.WatchHistoryStore
-import com.netflixclone.plugins.rememberSizedImageReq
+import com.netflixclone.plugins.*
 
 @Composable
 fun NetflixSharePlaneIcon(modifier: Modifier = Modifier.size(22.dp)) {
@@ -101,7 +101,7 @@ internal fun DetailsSkeletonBlock() {
 
 @Composable
 internal fun DetailsPlayButtons(
-    playText: String, dlText: String, dlState: DownloadState, progress: Float?, busy: Boolean,
+    playText: String, dlText: String, dlState: DownloadState, dlPct: Int, progress: Float?, busy: Boolean,
     onPlay: () -> Unit, onDownload: () -> Unit
 ) {
     var pf by remember { mutableStateOf(false) }; var df by remember { mutableStateOf(false) }
@@ -110,23 +110,104 @@ internal fun DetailsPlayButtons(
     }
     if (progress != null && progress > 0f) Box(Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF2E2E38))) { Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(Color(0xFFE50914))) }
     Spacer(Modifier.height(8.dp))
-    val dlBg = when (dlState) { DownloadState.COMPLETED -> Color(0xFF1E2B22); DownloadState.DOWNLOADING -> Color(0xFF261C22); else -> Color(0xFF26262E) }
-    Row(Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(5.dp)).background(dlBg).border(if (df) 2.dp else 0.dp, if (df) Color.White else Color.Transparent, RoundedCornerShape(5.dp)).onFocusChanged { df = it.isFocused }.clickable(enabled = !busy, onClick = onDownload), Arrangement.Center, Alignment.CenterVertically) {
-        DlStateIcon(dlState, 18.dp); Spacer(Modifier.width(8.dp))
-        Text(dlText, color = if (dlState == DownloadState.COMPLETED) Color(0xFF46D369) else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    val dlBg = when (dlState) { DownloadState.COMPLETED -> Color(0xFF1E2B22); DownloadState.DOWNLOADING, DownloadState.QUEUED -> Color(0xFF241B22); else -> Color(0xFF26262E) }
+    val animPct by animateFloatAsState(if (dlState == DownloadState.DOWNLOADING) (dlPct / 100f).coerceIn(0f, 1f) else 0f, tween(280))
+    Box(Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(5.dp)).background(dlBg).border(if (df) 2.dp else 0.dp, if (df) Color.White else Color.Transparent, RoundedCornerShape(5.dp)).onFocusChanged { df = it.isFocused }.clickable(enabled = !busy, onClick = onDownload)) {
+        if (dlState == DownloadState.DOWNLOADING && animPct > 0.01f) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(animPct).background(Color(0x38E50914)))
+        }
+        Row(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterVertically) {
+            DlStateIcon(dlState, 19.dp, dlPct); Spacer(Modifier.width(8.dp))
+            Text(dlText, color = if (dlState == DownloadState.COMPLETED) Color(0xFF46D369) else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
 @Composable
-private fun DlStateIcon(st: DownloadState, sz: Dp) = when (st) {
-    DownloadState.COMPLETED -> Icon(Icons.Default.Check, "Done", tint = Color(0xFF46D369), modifier = Modifier.size(sz + 2.dp))
-    DownloadState.DOWNLOADING -> CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.dp, modifier = Modifier.size(sz - 1.dp))
-    else -> NetflixDownloadIcon(Modifier.size(sz))
+internal fun DlStateIcon(st: DownloadState, sz: Dp, pct: Int = 0) {
+    when (st) {
+        DownloadState.COMPLETED -> {
+            var popped by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) { popped = true }
+            val sc by animateFloatAsState(if (popped) 1f else 0.6f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
+            Box(Modifier.size(sz + 3.dp).graphicsLayer { scaleX = sc; scaleY = sc }.clip(CircleShape).background(Color(0x2846D369)).border(1.4.dp, Color(0xFF46D369), CircleShape), Alignment.Center) {
+                Icon(Icons.Default.Check, "Downloaded", tint = Color(0xFF46D369), modifier = Modifier.size(sz - 4.dp))
+            }
+        }
+        DownloadState.QUEUED -> {
+            val pulse by rememberInfiniteTransition().animateFloat(0.35f, 0.95f, infiniteRepeatable(tween(850, easing = FastOutSlowInEasing), RepeatMode.Reverse))
+            Canvas(Modifier.size(sz + 2.dp)) {
+                val sw = 1.9.dp.toPx(); val pad = sw / 2f
+                drawCircle(Color(0xFF9A9AA8).copy(alpha = pulse), style = Stroke(sw), radius = size.minDimension / 2f - pad)
+                val r = 1.6.dp.toPx(); val cy = size.height / 2f
+                drawCircle(Color.White.copy(alpha = pulse), r, Offset(size.width * 0.30f, cy))
+                drawCircle(Color.White.copy(alpha = pulse), r, Offset(size.width * 0.50f, cy))
+                drawCircle(Color.White.copy(alpha = pulse), r, Offset(size.width * 0.70f, cy))
+            }
+        }
+        DownloadState.DOWNLOADING -> {
+            val sweep by animateFloatAsState((pct / 100f).coerceIn(0f, 1f) * 360f, tween(300, easing = FastOutSlowInEasing))
+            val rot by rememberInfiniteTransition().animateFloat(0f, 360f, infiniteRepeatable(tween(950, easing = LinearEasing)))
+            Canvas(Modifier.size(sz + 3.dp)) {
+                val sw = 2.2.dp.toPx(); val pad = sw / 2f
+                val arcSz = Size(size.width - sw, size.height - sw)
+                drawArc(Color(0x36FFFFFF), 0f, 360f, false, Offset(pad, pad), arcSz, style = Stroke(sw))
+                if (pct <= 0) drawArc(Color(0xFFE50914), rot, 110f, false, Offset(pad, pad), arcSz, style = Stroke(sw, cap = StrokeCap.Round))
+                else drawArc(Color(0xFFE50914), -90f, sweep.coerceAtLeast(12f), false, Offset(pad, pad), arcSz, style = Stroke(sw, cap = StrokeCap.Round))
+                val sq = size.minDimension * 0.28f
+                drawRoundRect(Color.White, Offset((size.width - sq) / 2f, (size.height - sq) / 2f), Size(sq, sq), CornerRadius(1.5.dp.toPx()))
+            }
+        }
+        DownloadState.FAILED -> {
+            Box(Modifier.size(sz + 3.dp).clip(CircleShape).background(Color(0x28FF6B6B)).border(1.3.dp, Color(0xFFFF6B6B), CircleShape), Alignment.Center) {
+                Icon(Icons.Default.Refresh, "Retry", tint = Color(0xFFFF6B6B), modifier = Modifier.size(sz - 4.dp))
+            }
+        }
+        DownloadState.NONE -> NetflixDownloadIcon(Modifier.size(sz))
+    }
+}
+
+@Composable
+internal fun SeasonDownloadBanner(season: Int, summary: SeasonDownloadSummary, onCancel: () -> Unit) {
+    AnimatedVisibility(
+        visible = summary.isBusy,
+        enter = expandVertically(tween(240)) + fadeIn(tween(220)),
+        exit = shrinkVertically(tween(220)) + fadeOut(tween(180))
+    ) {
+        val animProg by animateFloatAsState(summary.progress.coerceIn(0.02f, 1f), tween(340, easing = FastOutSlowInEasing))
+        val pulse by rememberInfiniteTransition().animateFloat(0.35f, 1f, infiniteRepeatable(tween(750), RepeatMode.Reverse))
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                .clip(RoundedCornerShape(10.dp)).background(Color(0xFF15151E))
+                .border(0.8.dp, Color(0x2EFFFFFF), RoundedCornerShape(10.dp))
+                .padding(horizontal = 14.dp, vertical = 11.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFE50914).copy(alpha = pulse)))
+                    Spacer(Modifier.width(9.dp))
+                    Column {
+                        Text("Downloading Season $season  •  ${summary.completed}/${summary.total}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val sub = listOfNotNull(summary.activeLabel, summary.activeStatus).joinToString(" • ").ifBlank { "${summary.queued} episodes queued" }
+                        Text(sub, color = Color(0xFFA0A0AE), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp))
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFF282834)).clickable(onClick = onCancel).padding(horizontal = 10.dp, vertical = 5.dp)) {
+                    Text("Cancel", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Spacer(Modifier.height(9.dp))
+            Box(Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF282834))) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(animProg).background(Color(0xFFE50914)))
+            }
+        }
+    }
 }
 
 @Composable
 internal fun DetailsActionSection(
-    inMyList: Boolean, rating: Int, showRateMenu: Boolean, dlLabel: String, dlState: DownloadState,
+    inMyList: Boolean, rating: Int, showRateMenu: Boolean, dlLabel: String, dlState: DownloadState, dlPct: Int,
     onToggleList: () -> Unit, onToggleRateMenu: () -> Unit, onDismissRate: () -> Unit,
     onSelectRate: (Int) -> Unit, onShare: () -> Unit, onDownload: () -> Unit
 ) {
@@ -159,7 +240,7 @@ internal fun DetailsActionSection(
                 ActionBtn("Share", false, onShare) { NetflixSharePlaneIcon(Modifier.size(22.dp)) }
             }
             Box(Modifier.weight(1f).alpha(if (showRateMenu) 0.35f else 1f), Alignment.Center) {
-                ActionBtn(dlLabel, dlState == DownloadState.COMPLETED, onDownload) { DlStateIcon(dlState, 22.dp) }
+                ActionBtn(dlLabel, dlState == DownloadState.COMPLETED || dlState == DownloadState.DOWNLOADING, onDownload) { DlStateIcon(dlState, 21.dp, dlPct) }
             }
         }
 
@@ -206,16 +287,6 @@ private fun ActionBtn(lbl: String, hi: Boolean, onClick: () -> Unit, icon: @Comp
 @Composable
 private fun RatePillOpt(lbl: String, active: Boolean, onClick: () -> Unit, icon: @Composable () -> Unit) {
     Column(Modifier.clip(RoundedCornerShape(18.dp)).background(if (active) Color(0x28FFFFFF) else Color.Transparent).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.height(26.dp), Alignment.Center) { icon() }
-        Spacer(Modifier.height(5.dp))
-        Text(lbl, color = Color.White, fontSize = 11.5.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
-    }
-}
-
-@Composable
-internal fun DetailsTabBtn(lbl: String, sel: Boolean, onClick: () -> Unit) {
-    var f by remember { mutableStateOf(false) }
-    Column(Modifier.width(IntrinsicSize.Max).graphicsLayer { val s = if (f) 1.04f else 1f; scaleX = s; scaleY = s }.onFocusChanged { f = it.isFocused }.clickable(onClick = onClick).padding(bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().height(3.5.dp).background(if (sel) Color(0xFFE50914) else Color.Transparent))
         Spacer(Modifier.height(10.dp))
         Text(lbl, color = if (sel || f) Color.White else Color(0xFF8C8C96), fontSize = 15.sp, fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.SemiBold, maxLines = 1)
@@ -237,11 +308,10 @@ internal fun DetailsEpRow(idx: Int, ep: Episode, fb: String?, dlState: DownloadS
                 Text("$num. $name", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 ep.runTime?.takeIf { it > 0 }?.let { Text("${it}m", color = Color(0xFF9696A0), fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp)) }
             }
-            Box(Modifier.size(40.dp).graphicsLayer { val s = if (df) 1.08f else 1f; scaleX = s; scaleY = s }.clip(CircleShape).border(if (df) 1.5.dp else 0.dp, if (df) Color.White else Color.Transparent, CircleShape).onFocusChanged { df = it.isFocused }.clickable(onClick = onDownload), Alignment.Center) {
-                if (dlState == DownloadState.DOWNLOADING) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                    if (dlPct > 0) Text("$dlPct%", color = Color(0xFFB8B8C4), fontSize = 8.5.sp)
-                } else DlStateIcon(dlState, 20.dp)
+            Column(Modifier.widthIn(min = 44.dp).graphicsLayer { val s = if (df) 1.08f else 1f; scaleX = s; scaleY = s }.clip(RoundedCornerShape(10.dp)).border(if (df) 1.5.dp else 0.dp, if (df) Color.White else Color.Transparent, RoundedCornerShape(10.dp)).onFocusChanged { df = it.isFocused }.clickable(onClick = onDownload).padding(vertical = 4.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                DlStateIcon(dlState, 20.dp, dlPct)
+                if (dlState == DownloadState.DOWNLOADING && dlPct > 0) Text("$dlPct%", color = Color(0xFFD0D0DC), fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 2.dp))
+                else if (dlState == DownloadState.QUEUED) Text("Queued", color = Color(0xFF9A9AA8), fontSize = 8.5.sp, modifier = Modifier.padding(top = 2.dp))
             }
         }
         ep.description?.takeIf { it.isNotBlank() }?.let { Text(it, color = Color(0xFF9E9EA8), fontSize = 12.5.sp, lineHeight = 17.5.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp)) }
@@ -264,4 +334,3 @@ internal fun DetailsRecRow(row: List<Media>, onOpen: (Int, String, String?) -> U
         repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
     }
 }
-
