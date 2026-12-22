@@ -22,12 +22,12 @@ open class MyApplication : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader {
         val dispatcher = Dispatcher().apply {
-            maxRequests = 64
-            maxRequestsPerHost = 24
+            maxRequests = 32
+            maxRequestsPerHost = 12
         }
         val okHttp = OkHttpClient.Builder()
             .dispatcher(dispatcher)
-            .connectionPool(ConnectionPool(20, 5, TimeUnit.MINUTES))
+            .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)
@@ -36,15 +36,16 @@ open class MyApplication : Application(), ImageLoaderFactory {
 
         return ImageLoader.Builder(this)
             .okHttpClient(okHttp)
-            .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.25).build() }
+            .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.18).build() }
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(cacheDir, "nightflix_img_cache"))
-                    .maxSizeBytes(150L * 1024L * 1024L)
+                    .maxSizeBytes(96L * 1024L * 1024L)
                     .build()
             }
+            .allowRgb565(true)
             .respectCacheHeaders(false)
-            .crossfade(160)
+            .crossfade(120)
             .build()
     }
 }
