@@ -47,6 +47,7 @@ class PlayerActivity : AppCompatActivity() {
     private val resizeModes = intArrayOf(AspectRatioFrameLayout.RESIZE_MODE_FIT, AspectRatioFrameLayout.RESIZE_MODE_ZOOM, AspectRatioFrameLayout.RESIZE_MODE_FILL)
     private val resizeNames = arrayOf("Fit", "Zoom", "Fill")
     private val isOffline get() = streamUrl.startsWith("file://", true) || streamUrl.startsWith("content://", true)
+    private fun maxVol() = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
 
     private val pipReceiver = PlayerPipHelper.createReceiver(
         onRewind = { exoPlayer?.let { p -> p.seekTo((p.currentPosition - 10_000L).coerceAtLeast(0L)) } },
@@ -96,7 +97,7 @@ class PlayerActivity : AppCompatActivity() {
                 onEnterPip = { enterPipIfPossible() },
                 onOpenQuality = { PlayerTrackDialogs.showQuality(this, exoPlayer) { l, m -> manualQuality = if (l == "Auto") null else l; ui.qualityLabel = l; ui.showHud(m) } },
                 onCycleResize = { resizeIdx = (resizeIdx + 1) % resizeModes.size; binding.playerView.resizeMode = resizeModes[resizeIdx]; ui.resizeLabel = resizeNames[resizeIdx]; ui.showHud("Screen: ${resizeNames[resizeIdx]}") },
-                onOpenSpeed = { PlayerTrackDialogs.showSpeed(this, exoPlayer, currentSpeed) { s, l -> currentSpeed = s; ui.speedLabel = l; ui.showHud("Speed $l") } },
+                onSelectSpeed = { sp, lbl -> currentSpeed = sp; ui.speedValue = sp; ui.speedLabel = lbl; exoPlayer?.setPlaybackSpeed(sp); ui.showHud("Speed $lbl") },
                 onOpenEpisodes = { PlayerTrackDialogs.showEpisodes(this, epQueue, epLabel) { switchToEpisode(it) } },
                 onOpenAudioSubs = {
                     PlayerTrackDialogs.showAudioAndSubtitles(this, exoPlayer) { type, msg ->
@@ -106,10 +107,11 @@ class PlayerActivity : AppCompatActivity() {
                 },
                 onNextEpisode = { cancelCountdown(false); nextEp?.let(::switchToEpisode) },
                 onCancelNext = { cancelCountdown(true) },
+                onControlsVisibleChanged = { vis -> binding.playerView.subtitleView?.setBottomPaddingFraction(if (vis) 0.25f else 0.08f) },
                 onAdjustBrightness = { f -> f.coerceIn(0.02f, 1f).also { window.attributes = window.attributes.apply { screenBrightness = it } } },
-                onAdjustVolume = { f -> val m = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1); (f * m).roundToInt().coerceIn(0, m).also { audio.setStreamVolume(AudioManager.STREAM_MUSIC, it, 0) }.toFloat() / m },
-                getStartBrightness = { window.attributes.screenBrightness.let { if (it in 0f..1f) it else 0.5f } },
-                getStartVolume = { audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+                onAdjustVolume = { f -> val m = maxVol(); (f * m).roundToInt().coerceIn(0, m).also { audio.setStreamVolume(AudioManager.STREAM_MUSIC, it, 0) }.toFloat() / m },
+                getStartBrightness = { window.attributes.screenBrightness.takeIf { it in 0f..1f } ?: 0.5f },
+                getStartVolume = { audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol() }
             )
         }
         applyIntentData(intent)
@@ -136,7 +138,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun enterPipIfPossible() {
-        if (PlayerPipHelper.enterPip(this, exoPlayer?.isPlaying == true, vidW, vidH)) { ui.inPipMode = true; ui.controlsVisible = false }
+        if (PlayerPipHelper.enterPip(this, exoPlayer?.isPlaying == true, vidW, vidH)) { ui.inPipMode = true; ui.controlsVisible = false; ui.showSpeedStrip = false }
     }
 
     override fun onUserLeaveHint() {
@@ -148,10 +150,13 @@ class PlayerActivity : AppCompatActivity() {
         super.onPictureInPictureModeChanged(isInPip, newConfig)
         ui.inPipMode = isInPip
         if (isInPip) {
-            ui.controlsVisible = false; ui.showNextCard = false
+            ui.controlsVisible = false; ui.showSpeedStrip = false; ui.showNextCard = false
+            binding.playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            binding.playerView.subtitleView?.setBottomPaddingFraction(0.06f)
             if (!pipReceiverBound) { PlayerPipHelper.registerReceiver(this, pipReceiver); pipReceiverBound = true }
         } else {
             if (pipReceiverBound) { runCatching { unregisterReceiver(pipReceiver) }; pipReceiverBound = false }
+            binding.playerView.resizeMode = resizeModes[resizeIdx]
             PlayerTrackPrefs.hideSystemBars(this); ui.pingControls(true)
         }
     }
@@ -196,8 +201,8 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onStart() { super.onStart(); initializePlayer(); handler.post(poller) }
-    override fun onPause() { exoPlayer?.let { saveProgress(it, false) }; super.onPause() }
-    override fun finish() { exoPlayer?.let { saveProgress(it, false) }; super.finish() }
+    override fun onPause() { exoPlayer?.let { saveProgress(it) }; super.onPause() }
+    override fun finish() { exoPlayer?.let { saveProgress(it) }; super.finish() }
     override fun onStop() { handler.removeCallbacks(poller); super.onStop(); releasePlayer() }
     override fun onDestroy() {
         if (pipReceiverBound) { runCatching { unregisterReceiver(pipReceiver) }; pipReceiverBound = false }
@@ -233,7 +238,7 @@ class PlayerActivity : AppCompatActivity() {
             }
             override fun onIsPlayingChanged(playing: Boolean) {
                 ui.isPlaying = playing; PlayerPipHelper.updateParams(this@PlayerActivity, playing, vidW, vidH)
-                if (!playing && player.playbackState == Player.STATE_READY) saveProgress(player, false)
+                if (!playing && player.playbackState == Player.STATE_READY) saveProgress(player)
                 if (playing) refreshQualityChip()
             }
             override fun onTracksChanged(tracks: Tracks) {
@@ -257,22 +262,25 @@ class PlayerActivity : AppCompatActivity() {
         })
 
         player.setMediaItem(PlayerTrackPrefs.buildMediaItem(this, url, hls, isOffline))
-        player.setPlaybackSpeed(currentSpeed); binding.playerView.resizeMode = resizeModes[resizeIdx]
+        player.setPlaybackSpeed(currentSpeed); binding.playerView.resizeMode = if (ui.inPipMode) AspectRatioFrameLayout.RESIZE_MODE_FIT else resizeModes[resizeIdx]
         player.playWhenReady = playReady; player.seekTo(playPos); player.prepare()
         binding.playerView.player = player; exoPlayer = player
     }
 
     private fun releasePlayer() {
-        exoPlayer?.let { p -> saveProgress(p, false); playPos = p.currentPosition; playReady = p.playWhenReady; binding.playerView.player = null; p.release() }
+        exoPlayer?.let { p -> saveProgress(p); playPos = p.currentPosition; playReady = p.playWhenReady; binding.playerView.player = null; p.release() }
         exoPlayer = null
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN && PlayerPipHelper.handleKeyDown(
-                event.keyCode, exoPlayer, ui, nextEp != null,
-                { cancelCountdown(false); nextEp?.let(::switchToEpisode) }, { cancelCountdown(true) }, { finish() }
-            )
-        ) return true
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            if (event.keyCode == KeyEvent.KEYCODE_BACK && ui.showSpeedStrip) { ui.showSpeedStrip = false; ui.pingControls(true); return true }
+            if (PlayerPipHelper.handleKeyDown(
+                    event.keyCode, exoPlayer, ui, nextEp != null,
+                    { cancelCountdown(false); nextEp?.let(::switchToEpisode) }, { cancelCountdown(true) }, { finish() }
+                )
+            ) return true
+        }
         return super.dispatchKeyEvent(event)
     }
 
