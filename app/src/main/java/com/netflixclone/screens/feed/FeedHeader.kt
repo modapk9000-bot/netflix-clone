@@ -92,7 +92,9 @@ fun FeedHeader(
     val isSeries = quick?.isSeries ?: (data is Media.Tv)
     val basePoster = when (data) { is Media.Movie -> data.getPosterUrl(ImageSize.ORIGINAL); is Media.Tv -> data.getPosterUrl(ImageSize.ORIGINAL); else -> null }
     val heroImage = if (isTv) quick?.backdropUrl ?: PluginRepository.toBackdropUrl(basePoster) else quick?.posterUrl ?: basePoster
-    val imgReq = remember(heroImage) { ImageRequest.Builder(context).data(heroImage).crossfade(220).build() }
+    val heroW = if (isTv) 640.dp else cfg.screenWidthDp.dp
+    val heroH = if (isTv) 320.dp else (cfg.screenWidthDp / 0.71f).dp
+    val imgReq = rememberSizedImageReq(heroImage, heroW, heroH, allowRgb565 = true, crossfadeMs = 180)
 
     var rawAmbient by remember { mutableStateOf(Color(0xFF28283B)) }
     LaunchedEffect(heroImage) { extractAmbientColor(context, heroImage)?.let { rawAmbient = it; onAmbientColor(it) } }
@@ -197,4 +199,3 @@ val sampleMovie = Media.Movie(475557, "Joker", "/mZuAPY4ETMQPHhCXIcJ90kd6RaS.jpg
 @Composable
 @Preview
 fun FeedHeaderPreview() { Box(Modifier.width(411.dp).height(731.dp).background(Color.Black)) { FeedHeader(sampleMovie, onInfoClick = {}) } }
-
