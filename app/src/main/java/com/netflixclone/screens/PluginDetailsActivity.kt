@@ -176,7 +176,7 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
                         val liveTop = DownloadStore.progressMap[DownloadStore.makeKey(id, epTag)]
                         val (topSt, topPct) = remember(id, epTag, dlVer, liveTop) { DownloadStore.getState(act, id, epTag) }
                         val btnTxt = when { busy -> " Extracting..."; hasRes && epTag != null -> " Resume $epTag"; hasRes -> " Resume (${WatchHistoryStore.formatTime(resume!!.positionMs)})"; epTag != null -> " Play $epTag"; else -> " Play" }
-                        val dlTxt = when (topSt) { DownloadState.COMPLETED -> "Downloaded"; DownloadState.DOWNLOADING -> if (topPct > 0) "Downloading $topPct%" else "Downloading..."; else -> if (epTag != null) "Download ${epTag.replace(" ", ":")}" else "Download" }
+                        val dlTxt = when (topSt) { DownloadState.COMPLETED -> "Downloaded"; DownloadState.FAILED -> "Retry Download"; DownloadState.DOWNLOADING -> if (topPct > 0) "Downloading $topPct%" else "Downloading..."; else -> if (epTag != null) "Download ${epTag.replace(" ", ":")}" else "Download" }
                         DetailsPlayButtons(btnTxt, dlTxt, topSt, if (hasRes) resume?.progress else null, busy, { playTop(false) }) { dlTop() }
                         data?.tags?.take(5)?.takeIf { it.isNotEmpty() }?.let { Text(it.joinToString("  •  "), color = Color(0xFFDADAE0), fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp)) }
                         data?.plot?.takeIf { it.isNotBlank() }?.let { Text(it, color = Color(0xFFE6E6EC), fontSize = 13.5.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 6.dp)) }
@@ -213,4 +213,3 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
         }
     }
 }
-
