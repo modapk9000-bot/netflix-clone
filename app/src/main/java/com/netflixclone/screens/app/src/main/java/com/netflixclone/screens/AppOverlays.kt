@@ -1,6 +1,5 @@
 package com.netflixclone.screens
 
-import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -78,7 +77,7 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
                 var f by remember { mutableStateOf(false) }
 
                 Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFF14141C))
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(NightflixColors.Surface)
                         .border(if (f) 1.5.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
                         .onFocusChanged { f = it.isFocused }
                         .clickable {
@@ -94,7 +93,7 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.width(120.dp).height(68.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1E1E28))) {
-                            AsyncImage(item.backdropUrl ?: item.posterUrl, item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.35f))
+                            AsyncImage(rememberSizedImageReq(item.backdropUrl ?: item.posterUrl, 120.dp, 68.dp, allowRgb565 = true, crossfadeMs = 100), item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.35f))
                             Box(Modifier.align(Alignment.Center).size(30.dp).clip(CircleShape).background(Color(0xAA000000)).border(1.dp, Color.White, CircleShape), Alignment.Center) {
                                 Icon(if (isFailed) Icons.Filled.Refresh else Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(16.dp))
                             }
@@ -121,9 +120,9 @@ internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
                     }
                     if (isBusy) {
                         Spacer(Modifier.height(8.dp))
-                        if (prog!!.percent == 0) LinearProgressIndicator(Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(2.dp)), color = Color(0xFFE50914), backgroundColor = Color(0xFF282834))
+                        if (prog!!.percent == 0) LinearProgressIndicator(Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(2.dp)), color = NightflixColors.Accent, backgroundColor = Color(0xFF282834))
                         else Box(Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF282834))) {
-                            Box(Modifier.fillMaxHeight().fillMaxWidth((prog.percent / 100f).coerceIn(0.03f, 1f)).background(Color(0xFFE50914)))
+                            Box(Modifier.fillMaxHeight().fillMaxWidth((prog.percent / 100f).coerceIn(0.03f, 1f)).background(NightflixColors.Accent))
                         }
                     }
                 }
@@ -140,11 +139,12 @@ internal fun ProfileSettingsSheet(act: FragmentActivity, onClose: () -> Unit) {
     val subSummary = remember(SubtitleStyleStore.sizeIdx, SubtitleStyleStore.themeIdx) { SubtitleStyleStore.summary(act) }
     var showSubDialog by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
+    var showDnsSheet by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize().background(Color(0xB8000000)).clickable(onClick = onClose)) {
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                .background(Color(0xFF15151E)).border(0.8.dp, Color(0x28FFFFFF), RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .background(NightflixColors.Sheet).border(0.8.dp, Color(0x28FFFFFF), RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
                 .navigationBarsPadding().clickable(enabled = false) {}
                 .verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -161,13 +161,7 @@ internal fun ProfileSettingsSheet(act: FragmentActivity, onClose: () -> Unit) {
             SettingsRow(Icons.Filled.Star, "Subtitle Appearance", subSummary) { showSubDialog = true }
             SettingsRow(Icons.Filled.Share, "Backup & Restore", "Export or import profiles, lists & repos") { showBackupDialog = true }
             SettingsRow(Icons.Filled.Lock, "DNS over HTTPS (ISP Bypass)", "Active: ${CloudStreamNetwork.DNS_NAMES[curDns]}") {
-                AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle("DNS over HTTPS")
-                    .setSingleChoiceItems(CloudStreamNetwork.DNS_NAMES.toTypedArray(), curDns) { d, idx ->
-                        CloudStreamNetwork.setDnsProvider(act, idx)
-                        Toast.makeText(act, "DNS set to ${CloudStreamNetwork.DNS_NAMES[idx]}", Toast.LENGTH_SHORT).show()
-                        d.dismiss()
-                    }.show()
+                showDnsSheet = true
             }
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(22.dp))
@@ -175,7 +169,7 @@ internal fun ProfileSettingsSheet(act: FragmentActivity, onClose: () -> Unit) {
                     Text("GitHub jsDelivr Proxy", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text("Speeds up GitHub repo downloads", color = Color(0xFF9A9AA8), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Switch(curJsDelivr, { CloudStreamNetwork.setJsDelivrProxy(act, it) }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Color(0xFFE50914)))
+                Switch(curJsDelivr, { CloudStreamNetwork.setJsDelivrProxy(act, it) }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = NightflixColors.Accent))
             }
             SettingsRow(Icons.Filled.Delete, "Clear Cache & History", "Reset network cache & watch history") {
                 CloudStreamNetwork.clearHttpCache(act)
@@ -187,6 +181,19 @@ internal fun ProfileSettingsSheet(act: FragmentActivity, onClose: () -> Unit) {
 
     if (showSubDialog) SubtitleAppearanceDialog(act) { showSubDialog = false }
     if (showBackupDialog) BackupRestoreDialog(act) { showBackupDialog = false }
+    if (showDnsSheet) {
+        NightflixOptionSheet(
+            title = "DNS over HTTPS",
+            subtitle = "Bypass ISP blocks & speed up provider requests",
+            options = CloudStreamNetwork.DNS_NAMES,
+            selectedIndex = curDns,
+            onDismiss = { showDnsSheet = false }
+        ) { idx ->
+            CloudStreamNetwork.setDnsProvider(act, idx)
+            Toast.makeText(act, "DNS set to ${CloudStreamNetwork.DNS_NAMES[idx]}", Toast.LENGTH_SHORT).show()
+            showDnsSheet = false
+        }
+    }
 }
 
 @Composable
