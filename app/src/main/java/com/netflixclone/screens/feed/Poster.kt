@@ -23,6 +23,7 @@ import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.netflixclone.R
+import com.netflixclone.plugins.rememberSizedImageReq
 
 @Composable
 fun Poster(url: String?, isLarge: Boolean = false, onClick: () -> Unit) {
@@ -39,11 +40,14 @@ fun Poster(url: String?, isLarge: Boolean = false, onClick: () -> Unit) {
                 scaleY = scale
             }
     ) {
+        val wDp = if (isLarge) 175.dp else 110.dp
+        val hDp = if (isLarge) 265.dp else 166.dp
+        val req = rememberSizedImageReq(url, wDp, hDp)
         AsyncImage(
-            model = url,
+            model = req,
             contentDescription = null,
             modifier = Modifier
-                .width(if (isLarge) 175.dp else 110.dp)
+                .width(wDp)
                 .aspectRatio(0.66f)
                 .clip(shape)
                 .background(colorResource(R.color.dark_gray))
