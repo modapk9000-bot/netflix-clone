@@ -52,9 +52,11 @@ internal class PlayerUiState {
     var interactionTick by mutableStateOf(0)
     var isLocked by mutableStateOf(false)
     var showUnlockPill by mutableStateOf(false)
+    var showSpeedStrip by mutableStateOf(false)
     var inPipMode by mutableStateOf(false)
     var canPip by mutableStateOf(false)
     var qualityLabel by mutableStateOf("HD")
+    var speedValue by mutableStateOf(1.0f)
     var speedLabel by mutableStateOf("1.0x")
     var resizeLabel by mutableStateOf("Fit")
     var hasEpisodes by mutableStateOf(false)
@@ -83,16 +85,21 @@ internal fun NetflixPlayerOverlay(
     onEnterPip: () -> Unit,
     onOpenQuality: () -> Unit,
     onCycleResize: () -> Unit,
-    onOpenSpeed: () -> Unit,
+    onSelectSpeed: (Float, String) -> Unit,
     onOpenEpisodes: () -> Unit,
     onOpenAudioSubs: () -> Unit,
     onNextEpisode: () -> Unit,
     onCancelNext: () -> Unit,
+    onControlsVisibleChanged: (Boolean) -> Unit,
     onAdjustBrightness: (Float) -> Float,
     onAdjustVolume: (Float) -> Float,
     getStartBrightness: () -> Float,
     getStartVolume: () -> Float
 ) {
+    LaunchedEffect(st.controlsVisible, st.isLocked, st.inPipMode, st.showSpeedStrip) {
+        onControlsVisibleChanged((st.controlsVisible || st.showSpeedStrip) && !st.isLocked && !st.inPipMode)
+    }
+
     if (st.inPipMode) return
 
     var boxW by remember { mutableStateOf(1f) }
@@ -100,8 +107,8 @@ internal fun NetflixPlayerOverlay(
     var scrubbing by remember { mutableStateOf(false) }
     var scrubMs by remember { mutableStateOf(0L) }
 
-    LaunchedEffect(st.controlsVisible, st.interactionTick, st.isPlaying, st.isLocked, scrubbing) {
-        if (st.controlsVisible && st.isPlaying && !st.isLocked && !scrubbing) {
+    LaunchedEffect(st.controlsVisible, st.interactionTick, st.isPlaying, st.isLocked, scrubbing, st.showSpeedStrip) {
+        if (st.controlsVisible && st.isPlaying && !st.isLocked && !scrubbing && !st.showSpeedStrip) {
             delay(3600L)
             st.controlsVisible = false
         }
@@ -169,7 +176,7 @@ internal fun NetflixPlayerOverlay(
             }
     ) {
         AnimatedVisibility(
-            visible = st.controlsVisible && !st.isLocked,
+            visible = st.controlsVisible && !st.isLocked && !st.showSpeedStrip,
             enter = fadeIn(tween(180)), exit = fadeOut(tween(180)),
             modifier = Modifier.fillMaxSize()
         ) {
@@ -177,6 +184,7 @@ internal fun NetflixPlayerOverlay(
                 Row(
                     Modifier.fillMaxWidth().align(Alignment.TopCenter)
                         .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
+                        .displayCutoutPadding()
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                     Arrangement.SpaceBetween, Alignment.CenterVertically
                 ) {
@@ -209,6 +217,7 @@ internal fun NetflixPlayerOverlay(
                 Column(
                     Modifier.fillMaxWidth().align(Alignment.BottomCenter)
                         .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xDC000000))))
+                        .displayCutoutPadding()
                         .padding(horizontal = 24.dp, vertical = 12.dp)
                 ) {
                     val activePos = if (scrubbing) scrubMs else st.positionMs
@@ -230,7 +239,7 @@ internal fun NetflixPlayerOverlay(
                     }
                     Spacer(Modifier.height(10.dp))
                     Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-                        PlayerBottomBtn("Speed (${st.speedLabel})", { st.pingControls(); onOpenSpeed() }) { SpeedDialGlyph() }
+                        PlayerBottomBtn("Speed (${st.speedLabel})", { st.showSpeedStrip = true }) { SpeedDialGlyph() }
                         PlayerBottomBtn("Lock", { st.isLocked = true; st.controlsVisible = false; st.showUnlockPill = true }) {
                             Icon(Icons.Filled.Lock, "Lock", tint = Color.White, modifier = Modifier.size(18.dp))
                         }
@@ -242,19 +251,23 @@ internal fun NetflixPlayerOverlay(
             }
         }
 
+        if (st.showSpeedStrip && !st.isLocked) {
+            NetflixSpeedStrip(st.speedValue, onSelectSpeed) { st.showSpeedStrip = false; st.pingControls(true) }
+        }
+
         if (st.isBuffering && (!st.controlsVisible || st.isLocked)) {
             CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 3.5.dp, modifier = Modifier.align(Alignment.Center).size(48.dp))
         }
 
         if (st.sideMeterType != 0) {
             val isBright = st.sideMeterType == 1
-            VerticalMeterBar(isBright, st.sideMeterValue, Modifier.align(if (isBright) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 26.dp))
+            VerticalMeterBar(isBright, st.sideMeterValue, Modifier.align(if (isBright) Alignment.CenterStart else Alignment.CenterEnd).displayCutoutPadding().padding(horizontal = 24.dp))
         }
 
         if (st.doubleTapSide != 0) {
             val fwd = st.doubleTapSide > 0
             Box(
-                Modifier.align(if (fwd) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 46.dp)
+                Modifier.align(if (fwd) Alignment.CenterEnd else Alignment.CenterStart).displayCutoutPadding().padding(horizontal = 46.dp)
                     .clip(RoundedCornerShape(24.dp)).background(Color(0x99000000)).padding(horizontal = 18.dp, vertical = 10.dp)
             ) { Text(if (fwd) "+${st.doubleTapSec}s »" else "« -${st.doubleTapSec}s", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold) }
         }
@@ -279,7 +292,7 @@ internal fun NetflixPlayerOverlay(
             }
         }
 
-        if (st.showNextCard && !st.isLocked && st.nextEpLabel != null) {
+        if (st.showNextCard && !st.isLocked && !st.showSpeedStrip && st.nextEpLabel != null) {
             UpNextOverlayCard(
                 label = st.nextEpLabel.orEmpty(), countdown = st.nextCountdown,
                 bottomPaddingDp = if (st.controlsVisible) 92 else 26,
@@ -289,4 +302,3 @@ internal fun NetflixPlayerOverlay(
         }
     }
 }
-
