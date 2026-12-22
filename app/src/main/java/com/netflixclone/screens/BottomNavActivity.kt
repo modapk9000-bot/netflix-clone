@@ -93,7 +93,6 @@ class BottomNavActivity : BaseActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
         ProfileStore.init(this)
-        PluginRepository.preWarmCatalog(this)
 
         binding = ActivityBottomNavBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -102,6 +101,7 @@ class BottomNavActivity : BaseActivity() {
         TabSignals.activeOverlay = "splash"
         TabSignals.switcher = { selectTab(it) }
         setupUI()
+        binding.root.post { if (!isDestroyed && !isFinishing) PluginRepository.preWarmCatalog(applicationContext) }
     }
 
     override fun onDestroy() { TabSignals.switcher = null; super.onDestroy() }
