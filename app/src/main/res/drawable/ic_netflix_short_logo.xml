@@ -1,28 +1,15 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="48dp"
-    android:height="48dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:pathData="M24,14 L84,14 Q94,14 94,24 L94,84 Q94,94 84,94 L24,94 Q14,94 14,84 L14,24 Q14,14 24,14 Z"
-        android:fillColor="#111118" />
-    <path
-        android:pathData="M24,15.5 L84,15.5 Q92.5,15.5 92.5,24 L92.5,84 Q92.5,92.5 84,92.5 L24,92.5 Q15.5,92.5 15.5,84 L15.5,24 Q15.5,15.5 24,15.5 Z"
-        android:strokeWidth="2"
-        android:strokeColor="#2AFFFFFF"
-        android:fillColor="#00000000" />
-    <!-- Subtle crescent moon arc top-right (Night motif) -->
-    <path
-        android:pathData="M79,23 A10,10 0 1,0 85,37 A7.5,7.5 0 1,1 79,23 Z"
-        android:fillColor="#E6FFFFFF" />
-    <!-- Geometric Nightflix N monogram -->
-    <path
-        android:pathData="M29,28 L42,28 L42,80 L29,80 Z"
-        android:fillColor="#A80710" />
-    <path
-        android:pathData="M66,28 L79,28 L79,80 L66,80 Z"
-        android:fillColor="#A80710" />
-    <path
-        android:pathData="M29,28 L42,28 L79,80 L66,80 Z"
-        android:fillColor="#E50914" />
+    android:width="512dp"
+    android:height="512dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+  <path
+      android:pathData="M304,0h96v512h-96z"
+      android:fillColor="#D32F2F"/>
+  <path
+      android:pathData="M112,0h96v512h-96z"
+      android:fillColor="#D32F2F"/>
+  <path
+      android:pathData="M400,512l-96,0l-192,-512l96,0z"
+      android:fillColor="#F44336"/>
 </vector>
