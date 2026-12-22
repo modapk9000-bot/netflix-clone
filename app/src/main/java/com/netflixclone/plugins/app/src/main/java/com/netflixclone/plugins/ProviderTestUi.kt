@@ -1,5 +1,6 @@
 package com.netflixclone.plugins
 
+import android.view.WindowManager
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -22,20 +23,26 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainPageRequest
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 
 enum class ProviderTestStatus { NO_DATA, RUNNING, PASSED, WARNING, FAILED }
 
@@ -49,51 +56,77 @@ data class ProviderTestEntry(
 @Composable
 internal fun AddRepoDialog(onDismiss: () -> Unit, onSubmit: (String) -> Unit) {
     var input by remember { mutableStateOf("") }
-    val focusRequester = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
+    val focusReq = remember { FocusRequester() }
+    val kb = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
+    val clipboard = LocalClipboardManager.current
+    val canSubmit = input.trim().isNotEmpty()
 
-    LaunchedEffect(Unit) {
-        delay(100L)
-        runCatching { focusRequester.requestFocus() }
-        keyboard?.show()
-    }
-
-    fun close() { focus.clearFocus(); keyboard?.hide(); onDismiss() }
-    fun submit() {
-        val clean = input.trim(); if (clean.isBlank()) return
-        focus.clearFocus(); keyboard?.hide(); onSubmit(clean)
-    }
+    fun close() { focus.clearFocus(); kb?.hide(); onDismiss() }
+    fun submit() { val c = input.trim(); if (c.isEmpty()) return; focus.clearFocus(); kb?.hide(); onSubmit(c) }
 
     Dialog(::close, DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true, usePlatformDefaultWidth = false)) {
+        val view = LocalView.current
+        val winInfo = LocalWindowInfo.current
+        val dlgWin = (view.parent as? DialogWindowProvider)?.window ?: (view as? DialogWindowProvider)?.window
+
+        DisposableEffect(dlgWin) {
+            dlgWin?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            onDispose {}
+        }
+        LaunchedEffect(winInfo) {
+            runCatching { focusReq.requestFocus() }
+            snapshotFlow { winInfo.isWindowFocused }.first { it }
+            withFrameNanos { }
+            runCatching { focusReq.requestFocus() }
+            kb?.show()
+        }
+
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 22.dp).clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF16161B)).border(0.7.dp, Color(0x22FFFFFF), RoundedCornerShape(16.dp)).padding(20.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 22.dp).verticalScroll(rememberScrollState())
+                .clip(RoundedCornerShape(16.dp)).background(Color(0xFF16161B))
+                .border(0.7.dp, Color(0x28FFFFFF), RoundedCornerShape(16.dp)).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text("Add repository", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             OutlinedTextField(
                 value = input, onValueChange = { input = it }, singleLine = true,
-                placeholder = { Text("Repository URL or Shortcode", color = Color(0xFF8E8E98), fontSize = 14.5.sp) },
-                textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
-                shape = RoundedCornerShape(10.dp),
+                placeholder = { Text("Repository URL or shortcode", color = Color(0xFF8E8E98), fontSize = 14.5.sp) },
+                textStyle = TextStyle(color = Color.White, fontSize = 15.sp), shape = RoundedCornerShape(10.dp),
                 colors = TextFieldDefaults.outlinedTextFieldColors(
-                    textColor = Color.White, cursorColor = Color.White,
-                    focusedBorderColor = Color(0xCCFFFFFF), unfocusedBorderColor = Color(0x33FFFFFF),
+                    textColor = Color.White, cursorColor = Color(0xFFE50914),
+                    focusedBorderColor = Color(0xCCFFFFFF), unfocusedBorderColor = Color(0x38FFFFFF),
                     placeholderColor = Color(0xFF8E8E98), backgroundColor = Color(0xFF0C0C10)
                 ),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrect = false, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
-                trailingIcon = if (input.isNotEmpty()) { { IconButton(onClick = { input = "" }) { Icon(Icons.Filled.Close, "Clear", tint = Color(0xFF9A9AA8), modifier = Modifier.size(18.dp)) } } } else null,
-                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
+                trailingIcon = {
+                    if (input.isNotEmpty()) {
+                        IconButton(onClick = { input = "" }) { Icon(Icons.Filled.Close, "Clear", tint = Color(0xFF9A9AA8), modifier = Modifier.size(18.dp)) }
+                    } else {
+                        Text(
+                            "Paste", color = Color(0xFFE0E0E8), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF23232C))
+                                .clickable {
+                                    clipboard.getText()?.text?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                                        input = it; runCatching { focusReq.requestFocus() }
+                                    }
+                                }.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().focusRequester(focusReq)
             )
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF282830)).clickable { close() }, Alignment.Center) {
                     Text("Cancel", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(8.dp)).background(Color.White).clickable { submit() }, Alignment.Center) {
-                    Text("Add repository", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                }
+                Box(
+                    Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(8.dp))
+                        .background(if (canSubmit) Color.White else Color(0xFF34343E))
+                        .clickable(enabled = canSubmit) { submit() },
+                    Alignment.Center
+                ) { Text("Add repository", color = if (canSubmit) Color.Black else Color(0xFF90909C), fontSize = 14.sp, fontWeight = FontWeight.Bold) }
             }
         }
     }
