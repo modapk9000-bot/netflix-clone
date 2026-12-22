@@ -50,10 +50,7 @@ import com.netflixclone.data.FeedItem
 import com.netflixclone.data_models.Media
 import com.netflixclone.plugins.*
 import com.netflixclone.screens.*
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.supervisorScope
 
 private data class HotTab(val id: String, val label: String)
 
@@ -81,6 +78,7 @@ fun UpcomingScreen() {
     val tabTick = TabSignals.newHotTick
     val histVer = WatchHistoryStore.version
     val profileId = ProfileStore.activeProfile.id
+    val metaVer = PluginRepository.metaVersion
     var activeTab by remember { mutableStateOf(HOT_TABS.first().id) }
     var rows by remember { mutableStateOf<List<FeedItem.HorizontalList>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -105,24 +103,23 @@ fun UpcomingScreen() {
         lifecycle.lifecycle.addObserver(obs); onDispose { lifecycle.lifecycle.removeObserver(obs) }
     }
 
-    val items = remember(rows, activeTab) {
+    val items = remember(rows, activeTab, metaVer) {
         val all = rows.flatMap { r -> r.data.map { r.title to it } }.distinctBy { mediaId(it.second) }
+        fun isShow(rt: String, m: Media): Boolean {
+            PluginRepository.getQuickMeta(act, mediaId(m))?.let { return it.isSeries }
+            val t = rt.lowercase()
+            return m is Media.Tv || (TV_HINTS.any { t.contains(it) } && !MOV_HINTS.any { t.contains(it) })
+        }
         when (activeTab) {
             "top_movies" -> {
-                val exact = rows.filter { r ->
-                    val t = r.title.lowercase()
-                    (t.contains("top 10") || t.contains("top ten")) && (t.contains("movie") || t.contains("film"))
-                }.flatMap { r -> r.data.map { r.title to it } }.distinctBy { mediaId(it.second) }
-                if (exact.isNotEmpty()) exact.take(10)
-                else all.filter { (rt, m) -> val t = rt.lowercase(); (MOV_HINTS.any { t.contains(it) } || m is Media.Movie) && !TV_HINTS.any { t.contains(it) } }.ifEmpty { all }.take(10)
+                val exact = rows.filter { r -> val t = r.title.lowercase(); (t.contains("top 10") || t.contains("top ten")) && (t.contains("movie") || t.contains("film")) }
+                    .flatMap { r -> r.data.map { r.title to it } }.distinctBy { mediaId(it.second) }
+                if (exact.isNotEmpty()) exact.take(10) else all.filter { (rt, m) -> !isShow(rt, m) }.ifEmpty { all }.take(10)
             }
             "top_tv" -> {
-                val exact = rows.filter { r ->
-                    val t = r.title.lowercase()
-                    (t.contains("top 10") || t.contains("top ten")) && (t.contains("show") || t.contains("tv") || t.contains("series"))
-                }.flatMap { r -> r.data.map { r.title to it } }.distinctBy { mediaId(it.second) }
-                if (exact.isNotEmpty()) exact.take(10)
-                else all.filter { (rt, m) -> val t = rt.lowercase(); TV_HINTS.any { t.contains(it) } || m is Media.Tv }.ifEmpty { all }.take(10)
+                val exact = rows.filter { r -> val t = r.title.lowercase(); (t.contains("top 10") || t.contains("top ten")) && (t.contains("show") || t.contains("tv") || t.contains("series")) }
+                    .flatMap { r -> r.data.map { r.title to it } }.distinctBy { mediaId(it.second) }
+                if (exact.isNotEmpty()) exact.take(10) else all.filter { (rt, m) -> isShow(rt, m) }.ifEmpty { all }.take(10)
             }
             "trending" -> {
                 val tr = rows.filter { it.title.contains("trending", true) || it.title.contains("popular", true) || it.title.contains("new on", true) }
@@ -134,12 +131,7 @@ fun UpcomingScreen() {
     }
 
     LaunchedEffect(items, activeTab) {
-        val needMeta = items.take(8).map { mediaId(it.second) }.filter { id ->
-            id != 0 && PluginRepository.isPluginMedia(id) && PluginRepository.getQuickMeta(act, id) == null
-        }
-        needMeta.chunked(2).forEach { batch ->
-            supervisorScope { batch.map { id -> async { runCatching { PluginRepository.loadMediaDetails(act, id, false) } } }.awaitAll() }
-        }
+        if (items.isNotEmpty()) PluginRepository.prefillMissingMeta(act, items.map { mediaId(it.second) })
     }
 
     val isTop10 = activeTab == "top_movies" || activeTab == "top_tv"
@@ -207,7 +199,7 @@ private fun NewHotCard(act: FragmentActivity, media: Media, rowLabel: String, ra
     val metaVer = PluginRepository.metaVersion
     val quick = remember(id, metaVer) { if (id != 0) PluginRepository.getQuickMeta(act, id) else null }
     val apiName = cached?.apiName?.takeIf { it.isNotBlank() }
-    val realTitle = quick?.title?.takeIf { it.isNotBlank() } ?: rawTitle.takeIf { it.isNotBlank() && !it.equals(apiName, true) }
+    val realTitle = quick?.title?.takeIf { PluginRepository.isRealTitle(it, apiName) } ?: rawTitle.takeIf { PluginRepository.isRealTitle(it, apiName) }
     val backdrop = quick?.backdropUrl ?: PluginRepository.toBackdropUrl(rawPoster) ?: rawPoster
     val rowLow = rowLabel.lowercase()
     val isSeries = quick?.isSeries ?: (media is Media.Tv || (TV_HINTS.any { rowLow.contains(it) } && !MOV_HINTS.any { rowLow.contains(it) }))
@@ -238,6 +230,8 @@ private fun NewHotCard(act: FragmentActivity, media: Media, rowLabel: String, ra
             }
             if (!realTitle.isNullOrBlank()) {
                 Text(realTitle, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+            } else {
+                Box(Modifier.padding(top = 6.dp).fillMaxWidth(0.55f).height(16.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFF262632)))
             }
             quick?.tags?.filter { it.length <= 22 }?.take(3)?.takeIf { it.isNotEmpty() }?.let {
                 Text(it.joinToString("  •  "), color = Color(0xFFB8B8C2), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
@@ -273,4 +267,3 @@ private fun HotIconBtn(onClick: () -> Unit, content: @Composable () -> Unit) {
 
 private fun mediaId(m: Media) = when (m) { is Media.Movie -> m.id; is Media.Tv -> m.id; is Media.Person -> m.id }
 private fun mediaTriple(m: Media) = when (m) { is Media.Movie -> Triple(m.id, m.title, m.posterPath); is Media.Tv -> Triple(m.id, m.name, m.posterPath); is Media.Person -> Triple(m.id, m.name, null) }
-
