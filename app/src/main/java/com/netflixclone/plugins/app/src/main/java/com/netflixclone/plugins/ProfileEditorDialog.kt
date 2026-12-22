@@ -44,25 +44,45 @@ internal fun NetflixProfileEditorScreen(
 ) {
     val kb = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
-    val initKids = existing?.isKids == true || (existing?.iconId == 8)
+    val baseColor = (existing?.colorIdx ?: defaultIconId).coerceIn(0, ProfileStore.AVATARS.lastIndex)
+    val initKids = existing?.isKids == true || (existing?.iconId == 8 && existing.explicitIcon)
     val initIcon = when {
         existing == null -> defaultIconId.coerceIn(0, 7)
-        initKids && existing.avatarUrl == null && (existing.iconId !in 0..8 || existing.iconId == existing.colorIdx) -> 8
         else -> resolveClassicPreset(existing).id
     }
+
     var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
     var iconId by remember(existing?.id) { mutableStateOf(initIcon) }
     var avatarUrl by remember(existing?.id) { mutableStateOf(existing?.avatarUrl) }
     var isKids by remember(existing?.id) { mutableStateOf(initKids) }
+    var explicitIcon by remember(existing?.id) { mutableStateOf(existing?.explicitIcon == true) }
+    var savedColorIdx by remember(existing?.id) { mutableStateOf(baseColor) }
+    var nonKidsIconId by remember(existing?.id) { mutableStateOf(if (initIcon in 0..7) initIcon else baseColor) }
+    var nonKidsUrl by remember(existing?.id) { mutableStateOf(if (initKids) null else existing?.avatarUrl) }
     var picking by remember { mutableStateOf(false) }
     var confirmDel by remember { mutableStateOf(false) }
+    val canSave = name.trim().isNotEmpty()
+
+    fun toggleKids(nextKids: Boolean) {
+        if (nextKids == isKids) return
+        if (nextKids) {
+            if (iconId in 0..7) nonKidsIconId = iconId
+            nonKidsUrl = avatarUrl
+            isKids = true; avatarUrl = null; iconId = 8; explicitIcon = false
+        } else {
+            isKids = false
+            iconId = nonKidsIconId.coerceIn(0, 7)
+            avatarUrl = nonKidsUrl
+            explicitIcon = (nonKidsUrl != null) || (iconId != savedColorIdx)
+        }
+    }
 
     fun saveAndClose() {
+        if (!canSave) return
         focus.clearFocus(); kb?.hide()
-        val finalIcon = if (isKids && avatarUrl == null && iconId == existing?.colorIdx) 8 else iconId
-        val cIdx = finalIcon.coerceIn(0, 7) % ProfileStore.AVATARS.size
-        if (existing == null) ProfileStore.addProfile(ctx, name, cIdx, isKids, finalIcon, avatarUrl)
-        else ProfileStore.updateProfile(ctx, existing.id, name, cIdx, isKids, finalIcon, avatarUrl)
+        val persistColor = if (iconId in 0..7) iconId % ProfileStore.AVATARS.size else savedColorIdx
+        if (existing == null) ProfileStore.addProfile(ctx, name.trim(), persistColor, isKids, iconId, avatarUrl, explicitIcon)
+        else ProfileStore.updateProfile(ctx, existing.id, name.trim(), persistColor, isKids, iconId, avatarUrl, explicitIcon)
         onClose()
     }
 
@@ -78,15 +98,23 @@ internal fun NetflixProfileEditorScreen(
         NetflixChooseIconScreen(
             ctx, if (avatarUrl == null) iconId else -1, avatarUrl,
             onBack = { picking = false },
-            onPickClassic = { p -> iconId = p.id; avatarUrl = null; if (p.isKids) isKids = true; picking = false },
-            onPickShowIcon = { item -> avatarUrl = item.url; picking = false }
+            onPickClassic = { p ->
+                iconId = p.id; avatarUrl = null; explicitIcon = true
+                if (p.isKids) isKids = true else { savedColorIdx = p.id % ProfileStore.AVATARS.size; nonKidsIconId = p.id; nonKidsUrl = null }
+                picking = false
+            },
+            onPickShowIcon = { item ->
+                avatarUrl = item.url; explicitIcon = true
+                if (!isKids) nonKidsUrl = item.url
+                picking = false
+            }
         )
         return
     }
 
-    val preview = UserProfile(existing?.id ?: "pv", name.ifBlank { "Profile" }, iconId.coerceIn(0, 7) % ProfileStore.AVATARS.size, isKids, iconId, avatarUrl)
+    val preview = UserProfile(existing?.id ?: "pv", name.ifBlank { "Profile" }, savedColorIdx, isKids, iconId, avatarUrl, explicitIcon)
 
-    Box(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
+    Box(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 14.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -94,20 +122,26 @@ internal fun NetflixProfileEditorScreen(
                     Spacer(Modifier.width(10.dp))
                     Text(if (existing == null) "Add Profile" else "Edit Profile", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
-                Text("Save", color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { saveAndClose() }.padding(horizontal = 12.dp, vertical = 6.dp))
+                Text(
+                    "Save",
+                    color = if (canSave) Color.White else Color(0xFF6A6A76),
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = canSave) { saveAndClose() }.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
             }
 
-            Spacer(Modifier.height(26.dp))
-            Box(Modifier.clickable { focus.clearFocus(); kb?.hide(); picking = true }) {
+            Spacer(Modifier.height(22.dp))
+            Box(Modifier.size(122.dp).clickable { focus.clearFocus(); kb?.hide(); picking = true }, Alignment.Center) {
                 RenderProfileAvatar(preview, 108.dp, false, 10.dp)
-                Box(Modifier.align(Alignment.BottomEnd).offset(6.dp, 6.dp).size(32.dp).clip(CircleShape).background(Color.White).border(2.dp, Color.Black, CircleShape), Alignment.Center) {
+                Box(Modifier.align(Alignment.BottomEnd).size(32.dp).clip(CircleShape).background(Color.White).border(2.dp, Color.Black, CircleShape), Alignment.Center) {
                     Icon(Icons.Filled.Edit, "Choose Icon", tint = Color.Black, modifier = Modifier.size(16.dp))
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Text("Tap icon to change", color = Color(0xFF9E9EA8), fontSize = 12.5.sp)
 
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(20.dp))
             OutlinedTextField(
                 value = name, onValueChange = { if (it.length <= 24) name = it }, singleLine = true,
                 placeholder = { Text("Profile Name", color = Color(0xFF8E8E98), fontSize = 15.sp) },
@@ -119,13 +153,10 @@ internal fun NetflixProfileEditorScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
             )
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(22.dp))
             Divider(color = Color(0x1EFFFFFF), thickness = 0.6.dp, modifier = Modifier.padding(horizontal = 20.dp))
             Row(
-                Modifier.fillMaxWidth().clickable {
-                    isKids = !isKids
-                    if (isKids) { avatarUrl = null; iconId = 8 } else if (iconId == 8) iconId = (existing?.colorIdx ?: 0).coerceIn(0, 7)
-                }.padding(horizontal = 24.dp, vertical = 16.dp),
+                Modifier.fillMaxWidth().clickable { toggleKids(!isKids) }.padding(horizontal = 24.dp, vertical = 16.dp),
                 Arrangement.SpaceBetween, Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f).padding(end = 12.dp)) {
@@ -133,21 +164,20 @@ internal fun NetflixProfileEditorScreen(
                     Text("Made for kids 12 and under", color = Color(0xFF8E8E98), fontSize = 12.5.sp, modifier = Modifier.padding(top = 2.dp))
                 }
                 Switch(
-                    checked = isKids,
-                    onCheckedChange = { c -> isKids = c; if (c) { avatarUrl = null; iconId = 8 } else if (iconId == 8) iconId = (existing?.colorIdx ?: 0).coerceIn(0, 7) },
+                    checked = isKids, onCheckedChange = { toggleKids(it) },
                     colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Color(0xFFE50914), uncheckedThumbColor = Color(0xFF9E9EA8), uncheckedTrackColor = Color(0xFF2E2E36))
                 )
             }
             Divider(color = Color(0x1EFFFFFF), thickness = 0.6.dp, modifier = Modifier.padding(horizontal = 20.dp))
 
             if (existing != null && canDelete) {
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(22.dp))
                 Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { confirmDel = true }.padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Outlined.Delete, "Delete Profile", tint = Color(0xFFB8B8C4), modifier = Modifier.size(20.dp))
                     Text("Delete Profile", color = Color(0xFFB8B8C4), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
-            Spacer(Modifier.height(36.dp))
+            Spacer(Modifier.height(32.dp))
         }
 
         if (confirmDel && existing != null) {
