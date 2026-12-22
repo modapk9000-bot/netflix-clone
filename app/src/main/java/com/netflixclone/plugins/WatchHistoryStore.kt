@@ -38,8 +38,15 @@ object WatchHistoryStore {
     private const val KEY_POS_PREFIX = "pos_"
     private const val KEY_RATE_PREFIX = "rate_"
     private const val MAX_ITEMS = 30
+    private const val MAX_CONTINUE = 20
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val lock = Any()
+    @Volatile private var cachedName: String? = null
+    @Volatile private var cachedMyList: List<SavedMediaEntry> = emptyList()
+    @Volatile private var cachedLiked: List<SavedMediaEntry> = emptyList()
+    @Volatile private var cachedContinue: List<SavedMediaEntry> = emptyList()
+
     var version by mutableStateOf(0); private set
 
     private fun bump() {
@@ -47,34 +54,63 @@ object WatchHistoryStore {
         else mainHandler.post { version++ }
     }
 
-    private fun prefs(ctx: Context): android.content.SharedPreferences {
+    private fun prefName(): String {
         val pid = ProfileStore.activeProfile.id.trim()
-        val name = if (pid.isBlank() || pid == "1") PREFS else "${PREFS}_$pid"
-        return ctx.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
+        return if (pid.isBlank() || pid == "1") PREFS else "${PREFS}_$pid"
     }
 
-    fun clearActiveProfileHistory(ctx: Context) {
-        val p = prefs(ctx)
-        val ed = p.edit().remove(KEY_CONTINUE)
-        p.all.keys.filter { it.startsWith(KEY_POS_PREFIX) }.forEach { ed.remove(it) }
-        ed.commit()
+    private fun prefs(ctx: Context, name: String = prefName()): android.content.SharedPreferences =
+        ctx.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
+
+    private fun ensureLoadedLocked(ctx: Context, name: String) {
+        if (cachedName == name) return
+        val p = prefs(ctx, name)
+        cachedMyList = decodeList(p.getString(KEY_MY_LIST, null)).sortedByDescending { it.updatedAt }
+        cachedLiked = decodeList(p.getString(KEY_LIKED, null)).sortedByDescending { it.updatedAt }
+        cachedContinue = decodeList(p.getString(KEY_CONTINUE, null)).sortedByDescending { it.updatedAt }
+        cachedName = name
+    }
+
+    fun invalidateCache() {
+        synchronized(lock) { cachedName = null }
         bump()
     }
 
-    fun getMyList(ctx: Context): List<SavedMediaEntry> =
-        decodeList(prefs(ctx).getString(KEY_MY_LIST, null)).sortedByDescending { it.updatedAt }
+    fun clearActiveProfileHistory(ctx: Context) {
+        val name = prefName()
+        synchronized(lock) {
+            val p = prefs(ctx, name)
+            val ed = p.edit().remove(KEY_CONTINUE)
+            p.all.keys.filter { it.startsWith(KEY_POS_PREFIX) }.forEach { ed.remove(it) }
+            ed.apply()
+            if (cachedName == name) cachedContinue = emptyList()
+        }
+        bump()
+    }
+
+    fun getMyList(ctx: Context): List<SavedMediaEntry> {
+        val name = prefName()
+        return synchronized(lock) { ensureLoadedLocked(ctx, name); cachedMyList }
+    }
 
     fun isInMyList(ctx: Context, mediaId: Int): Boolean =
         mediaId != 0 && getMyList(ctx).any { it.mediaId == mediaId }
 
     fun toggleMyList(ctx: Context, entry: SavedMediaEntry): Boolean {
         if (entry.mediaId == 0) return false
-        val list = getMyList(ctx).toMutableList()
-        val existed = list.removeAll { it.mediaId == entry.mediaId }
-        if (!existed) list.add(0, entry.copy(updatedAt = System.currentTimeMillis()))
-        prefs(ctx).edit().putString(KEY_MY_LIST, encodeList(list.take(MAX_ITEMS))).apply()
+        val name = prefName()
+        val added = synchronized(lock) {
+            ensureLoadedLocked(ctx, name)
+            val next = cachedMyList.toMutableList()
+            val existed = next.removeAll { it.mediaId == entry.mediaId }
+            if (!existed) next.add(0, entry.copy(updatedAt = System.currentTimeMillis()))
+            val finalList = next.take(MAX_ITEMS)
+            cachedMyList = finalList
+            prefs(ctx, name).edit().putString(KEY_MY_LIST, encodeList(finalList)).apply()
+            !existed
+        }
         bump()
-        return !existed
+        return added
     }
 
     fun getRating(ctx: Context, mediaId: Int): Int =
@@ -82,33 +118,50 @@ object WatchHistoryStore {
 
     fun setRating(ctx: Context, entry: SavedMediaEntry, rating: Int): Int {
         if (entry.mediaId == 0) return RATING_NONE
-        val cur = getRating(ctx, entry.mediaId)
-        val next = if (cur == rating) RATING_NONE else rating
-        val p = prefs(ctx)
-        if (next == RATING_NONE) p.edit().remove("$KEY_RATE_PREFIX${entry.mediaId}").apply()
-        else p.edit().putInt("$KEY_RATE_PREFIX${entry.mediaId}", next).apply()
-
-        val liked = getLikedList(ctx).filterNot { it.mediaId == entry.mediaId }.toMutableList()
-        if (next == RATING_LIKE || next == RATING_LOVE) {
-            liked.add(0, entry.copy(updatedAt = System.currentTimeMillis()))
+        val name = prefName()
+        val next = synchronized(lock) {
+            ensureLoadedLocked(ctx, name)
+            val p = prefs(ctx, name)
+            val cur = p.getInt("$KEY_RATE_PREFIX${entry.mediaId}", RATING_NONE)
+            val target = if (cur == rating) RATING_NONE else rating
+            val liked = cachedLiked.filterNot { it.mediaId == entry.mediaId }.toMutableList()
+            if (target == RATING_LIKE || target == RATING_LOVE) {
+                liked.add(0, entry.copy(updatedAt = System.currentTimeMillis()))
+            }
+            val finalLiked = liked.take(MAX_ITEMS)
+            cachedLiked = finalLiked
+            p.edit().apply {
+                if (target == RATING_NONE) remove("$KEY_RATE_PREFIX${entry.mediaId}")
+                else putInt("$KEY_RATE_PREFIX${entry.mediaId}", target)
+                putString(KEY_LIKED, encodeList(finalLiked))
+            }.apply()
+            target
         }
-        p.edit().putString(KEY_LIKED, encodeList(liked.take(MAX_ITEMS))).apply()
         bump()
         return next
     }
 
-    fun getLikedList(ctx: Context): List<SavedMediaEntry> =
-        decodeList(prefs(ctx).getString(KEY_LIKED, null)).sortedByDescending { it.updatedAt }
+    fun getLikedList(ctx: Context): List<SavedMediaEntry> {
+        val name = prefName()
+        return synchronized(lock) { ensureLoadedLocked(ctx, name); cachedLiked }
+    }
 
-    fun getContinueWatching(ctx: Context): List<SavedMediaEntry> =
-        decodeList(prefs(ctx).getString(KEY_CONTINUE, null)).sortedByDescending { it.updatedAt }
+    fun getContinueWatching(ctx: Context): List<SavedMediaEntry> {
+        val name = prefName()
+        return synchronized(lock) { ensureLoadedLocked(ctx, name); cachedContinue }
+    }
 
     fun getContinueEntry(ctx: Context, mediaId: Int): SavedMediaEntry? =
-        getContinueWatching(ctx).firstOrNull { it.mediaId == mediaId }
+        if (mediaId == 0) null else getContinueWatching(ctx).firstOrNull { it.mediaId == mediaId }
 
     fun removeContinueWatching(ctx: Context, mediaId: Int) {
-        val list = getContinueWatching(ctx).filterNot { it.mediaId == mediaId }
-        prefs(ctx).edit().putString(KEY_CONTINUE, encodeList(list)).commit()
+        val name = prefName()
+        synchronized(lock) {
+            ensureLoadedLocked(ctx, name)
+            val finalList = cachedContinue.filterNot { it.mediaId == mediaId }
+            cachedContinue = finalList
+            prefs(ctx, name).edit().putString(KEY_CONTINUE, encodeList(finalList)).apply()
+        }
         bump()
     }
 
@@ -128,36 +181,41 @@ object WatchHistoryStore {
         isSeries: Boolean = false
     ) {
         if (mediaId == 0) return
-        val p = prefs(ctx)
-        val key = posKey(mediaId, episodeLabel)
         val ratio = if (durationMs > 0L) positionMs.toFloat() / durationMs.toFloat() else 0f
+        if (durationMs > 0L && ratio < 0.93f && positionMs < 5_000L) return
+        if (durationMs <= 0L && positionMs < 5_000L) return
 
-        if (durationMs > 0L && ratio >= 0.93f) {
-            p.edit().remove(key).commit()
-            removeContinueWatching(ctx, mediaId)
-            return
+        val name = prefName()
+        val key = posKey(mediaId, episodeLabel)
+        synchronized(lock) {
+            ensureLoadedLocked(ctx, name)
+            val p = prefs(ctx, name)
+            if (durationMs > 0L && ratio >= 0.93f) {
+                val finalList = cachedContinue.filterNot { it.mediaId == mediaId }
+                cachedContinue = finalList
+                p.edit().remove(key).putString(KEY_CONTINUE, encodeList(finalList)).apply()
+            } else {
+                val existing = cachedContinue.firstOrNull { it.mediaId == mediaId }
+                val cleanTitle = title.substringBefore(" - S").substringBefore(" S").ifBlank { title }
+                val entry = SavedMediaEntry(
+                    mediaId = mediaId,
+                    title = existing?.title?.takeIf { it.isNotBlank() } ?: cleanTitle,
+                    url = url.ifBlank { existing?.url.orEmpty() },
+                    apiName = apiName.ifBlank { existing?.apiName.orEmpty() },
+                    posterUrl = posterUrl?.takeIf { it.isNotBlank() } ?: existing?.posterUrl,
+                    isSeries = isSeries || (existing?.isSeries == true),
+                    episodeLabel = episodeLabel?.takeIf { it.isNotBlank() },
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    updatedAt = System.currentTimeMillis()
+                )
+                val updated = cachedContinue.filterNot { it.mediaId == mediaId }.toMutableList()
+                updated.add(0, entry)
+                val finalList = updated.take(MAX_CONTINUE)
+                cachedContinue = finalList
+                p.edit().putLong(key, positionMs).putString(KEY_CONTINUE, encodeList(finalList)).apply()
+            }
         }
-        if (positionMs < 5_000L) return
-
-        p.edit().putLong(key, positionMs).commit()
-
-        val existing = getContinueEntry(ctx, mediaId)
-        val cleanTitle = title.substringBefore(" - S").substringBefore(" S").ifBlank { title }
-        val entry = SavedMediaEntry(
-            mediaId = mediaId,
-            title = existing?.title?.takeIf { it.isNotBlank() } ?: cleanTitle,
-            url = url.ifBlank { existing?.url.orEmpty() },
-            apiName = apiName.ifBlank { existing?.apiName.orEmpty() },
-            posterUrl = posterUrl?.takeIf { it.isNotBlank() } ?: existing?.posterUrl,
-            isSeries = isSeries || (existing?.isSeries == true),
-            episodeLabel = episodeLabel?.takeIf { it.isNotBlank() },
-            positionMs = positionMs,
-            durationMs = durationMs,
-            updatedAt = System.currentTimeMillis()
-        )
-        val updated = getContinueWatching(ctx).filterNot { it.mediaId == mediaId }.toMutableList()
-        updated.add(0, entry)
-        p.edit().putString(KEY_CONTINUE, encodeList(updated.take(20))).commit()
         bump()
     }
 
