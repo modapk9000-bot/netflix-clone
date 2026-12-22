@@ -38,55 +38,6 @@ import com.netflixclone.plugins.*
 import java.io.File
 
 @Composable
-internal fun NotificationsSheet(act: FragmentActivity, onClose: () -> Unit) {
-    BackHandler(onBack = onClose)
-    val items = remember { PluginRepository.getPopularCachedItems(14) }
-    val metaVer = PluginRepository.metaVersion
-    LaunchedEffect(items) {
-        val ids = items.mapNotNull { m -> when (m) { is Media.Movie -> m.id; is Media.Tv -> m.id; else -> null } }
-        if (ids.isNotEmpty()) PluginRepository.prefillMissingMeta(act, ids)
-    }
-    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
-        OverlayTopBar("Notifications", onClose)
-        if (items.isEmpty()) {
-            Box(Modifier.fillMaxSize(), Alignment.Center) { Text("No new notifications yet.", color = Color(0xFF8E8E9A), fontSize = 14.sp) }
-        } else {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(items) { m ->
-                    val (id, rawT, poster) = when (m) {
-                        is Media.Movie -> Triple(m.id, m.title, m.posterPath)
-                        is Media.Tv -> Triple(m.id, m.name, m.posterPath)
-                        else -> Triple(0, "", null)
-                    }
-                    val apiName = remember(id) { PluginRepository.getCachedItem(id)?.apiName }
-                    val qm = remember(id, metaVer) { PluginRepository.getQuickMeta(act, id) }
-                    val realTitle = qm?.title?.takeIf { PluginRepository.isRealTitle(it, apiName) }
-                        ?: rawT.takeIf { PluginRepository.isRealTitle(it, apiName) }
-                    val thumb = PluginRepository.toBackdropUrl(qm?.backdropUrl ?: poster) ?: poster
-                    var f by remember { mutableStateOf(false) }
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFF14141C))
-                            .border(if (f) 1.5.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
-                            .onFocusChanged { f = it.isFocused }
-                            .clickable { onClose(); PluginDetailsActivity.start(act, id, realTitle.orEmpty(), poster) }.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AsyncImage(thumb, realTitle ?: "New Arrival", Modifier.width(120.dp).height(68.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1E1E28)), contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.35f))
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("New Arrival", color = Color(0xFFE50914), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            if (!realTitle.isNullOrBlank()) Text(realTitle, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-                            else Box(Modifier.padding(top = 5.dp, bottom = 2.dp).fillMaxWidth(0.7f).height(13.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFF262632)))
-                            Text(if (qm?.year != null) "${qm.year}  •  Now streaming" else "Now streaming on Nightflix", color = Color(0xFF9A9AA8), fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 internal fun DownloadsSheet(act: FragmentActivity, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val ver = DownloadStore.version
