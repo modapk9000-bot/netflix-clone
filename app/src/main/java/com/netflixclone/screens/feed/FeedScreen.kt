@@ -4,26 +4,20 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.Configuration
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.pullrefresh.PullRefreshIndicator
 import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
-import androidx.compose.material.Icon
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -32,7 +26,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
@@ -93,7 +86,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     var selProv by remember { mutableStateOf(pm.getSelectedProviderName()) }
     var bootstrapping by remember { mutableStateOf(providers.isEmpty()) }
     var filter by remember { mutableStateOf<String?>(null) }
-    var showCats by remember { mutableStateOf(false) }
+    var activeCat by remember { mutableStateOf<String?>(null) }
     val activeProfileId = ProfileStore.activeProfile.id
     val histVer = WatchHistoryStore.version
     var cwList by remember(activeProfileId, histVer) { mutableStateOf(WatchHistoryStore.getContinueWatching(act)) }
@@ -251,7 +244,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
         pullRefreshing = true; PluginRepository.clearCrashState(act); refreshLib(); loadProv(selProv, force = true)
     })
 
-    Box(Modifier.fillMaxSize().background(Color.Black).pullRefresh(pullState, enabled = !isTv && !showCats)) {
+    Box(Modifier.fillMaxSize().background(Color.Black).pullRefresh(pullState, enabled = !isTv)) {
         when {
             showLoader -> Box(
                 Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF1D1014), Color.Black))),
@@ -301,60 +294,27 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
             statusTop = statusTop,
             isTv = isTv,
             filter = filter,
-            showCats = showCats,
+            activeCategory = activeCat,
+            showCats = TabSignals.activeOverlay == "categories",
             ambient = ambient,
             playFocus = playFocus,
             onCast = { TabSignals.openCast(act) },
             onDownloads = { TabSignals.openOverlay("downloads") },
             onBell = { TabSignals.openOverlay("notifications") },
             onNewHot = { TabSignals.openTab(1) },
-            onFilter = { f -> filter = f; scope.launch { listState.scrollToItem(0) } },
-            onCats = { showCats = true }
-        )
-
-        if (showCats) {
-            Box(Modifier.fillMaxSize().background(Color(0xF506060A)).clickable { showCats = false }) {
-                LazyColumn(
-                    Modifier.fillMaxSize().padding(top = statusTop + 56.dp, bottom = 112.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(22.dp)
-                ) {
-                    item {
-                        Text(
-                            "Home",
-                            color = if (filter == null) Color.White else Color(0xFFB0B0BA),
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable {
-                                filter = null; showCats = false
-                                scope.launch { listState.animateScrollToItem(0) }
-                            }
-                        )
+            onFilter = { f -> filter = f; activeCat = null; scope.launch { listState.scrollToItem(0) } },
+            onClearCategory = { activeCat = null; scope.launch { listState.animateScrollToItem(0) } },
+            onCats = {
+                TabSignals.openCategories(cats, activeCat) { idx, label ->
+                    activeCat = label
+                    if (label == null) {
+                        filter = null
+                        scope.launch { listState.animateScrollToItem(0) }
+                    } else {
+                        scope.launch { listState.scrollToItem(idx); if (idx > 0) listState.animateScrollBy(-topOffPx) }
                     }
-                    itemsIndexed(cats) { _, (i, t) ->
-                        Text(
-                            t,
-                            color = Color(0xFFD6D6DE),
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 24.dp).clickable {
-                                showCats = false
-                                scope.launch { listState.scrollToItem(i); if (i > 0) listState.animateScrollBy(-topOffPx) }
-                            }
-                        )
-                    }
-                }
-                Box(
-                    Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 26.dp)
-                        .size(52.dp).clip(CircleShape).background(Color.White).clickable { showCats = false },
-                    Alignment.Center
-                ) {
-                    Icon(Icons.Filled.Close, "Close", tint = Color.Black, modifier = Modifier.size(26.dp))
                 }
             }
-        }
+        )
     }
 }
-
