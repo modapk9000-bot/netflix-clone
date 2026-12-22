@@ -38,58 +38,62 @@ import com.netflixclone.screens.NetflixDownloadIcon
 internal fun FeedErrorBox(
     sourceName: String,
     errorMsg: String?,
+    isOffline: Boolean = false,
+    downloadCount: Int = 0,
+    onOpenDownloads: () -> Unit = {},
     onRetry: () -> Unit,
     onSwitch: () -> Unit
 ) {
+    val dlLabel = if (downloadCount > 0) "Go to Downloads ($downloadCount)" else "Go to Downloads"
     Box(
         Modifier.fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF1A1014), Color.Black)))
+            .background(Brush.verticalGradient(listOf(if (isOffline) Color(0xFF12121A) else Color(0xFF1A1014), Color.Black)))
             .padding(horizontal = 28.dp),
         Alignment.Center
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                "Couldn't load $sourceName",
-                color = Color.White,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                errorMsg?.take(220) ?: "No titles were returned by this provider. Try again or switch to another source.",
-                color = Color(0xFFA0A0AC),
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    Modifier.height(42.dp).clip(RoundedCornerShape(8.dp))
-                        .background(Color.White)
-                        .clickable(onClick = onRetry)
-                        .padding(horizontal = 20.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(Icons.Filled.Refresh, null, tint = Color.Black, modifier = Modifier.size(18.dp))
-                    Text("Retry", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (isOffline) {
+                Box(Modifier.size(72.dp).clip(CircleShape).background(Color(0xFF1B1B24)), Alignment.Center) {
+                    NetflixDownloadIcon(Modifier.size(32.dp))
                 }
-                Box(
-                    Modifier.height(42.dp).clip(RoundedCornerShape(8.dp))
-                        .background(Color(0x28FFFFFF))
-                        .border(0.8.dp, Color(0x3DFFFFFF), RoundedCornerShape(8.dp))
-                        .clickable(onClick = onSwitch)
-                        .padding(horizontal = 18.dp),
-                    Alignment.Center
+                Text("You're offline", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+                Text(
+                    if (downloadCount > 0) "No internet connection. Watch your $downloadCount downloaded title${if (downloadCount == 1) "" else "s"} offline."
+                    else "Connect to the internet to browse Nightflix, or check your saved downloads.",
+                    color = Color(0xFFA0A0AC), fontSize = 13.5.sp, lineHeight = 19.sp, textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(6.dp))
+                Box(Modifier.height(44.dp).clip(RoundedCornerShape(8.dp)).background(Color.White).clickable(onClick = onOpenDownloads).padding(horizontal = 24.dp), Alignment.Center) {
+                    Text(dlLabel, color = Color.Black, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                }
+                Row(
+                    Modifier.height(40.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x26FFFFFF)).border(0.8.dp, Color(0x36FFFFFF), RoundedCornerShape(8.dp)).clickable(onClick = onRetry).padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text("Switch Source", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(17.dp))
+                    Text("Try Again", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            } else {
+                Text("Couldn't load $sourceName", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                Text(
+                    errorMsg?.take(220) ?: "No titles were returned by this provider. Try again or switch to another source.",
+                    color = Color(0xFFA0A0AC), fontSize = 13.sp, lineHeight = 19.sp, textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.height(42.dp).clip(RoundedCornerShape(8.dp)).background(Color.White).clickable(onClick = onRetry).padding(horizontal = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Filled.Refresh, null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                        Text("Retry", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(Modifier.height(42.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x28FFFFFF)).border(0.8.dp, Color(0x3DFFFFFF), RoundedCornerShape(8.dp)).clickable(onClick = onSwitch).padding(horizontal = 18.dp), Alignment.Center) {
+                        Text("Switch Source", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (downloadCount > 0) {
+                    Text(dlLabel, color = Color(0xFFD0D0DC), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onOpenDownloads).padding(horizontal = 14.dp, vertical = 8.dp))
                 }
             }
         }
@@ -113,121 +117,147 @@ internal fun FeedTopBar(
     onCats: () -> Unit
 ) {
     val scrolled by remember {
-        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 18 }
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 70 }
     }
-    val barBg by animateColorAsState(
-        if (scrolled) Color(ambient.red * 0.18f, ambient.green * 0.18f, ambient.blue * 0.18f, 0.99f) else Color.Transparent,
-        tween(220)
-    )
-    fun toPlay(e: KeyEvent) =
-        e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown && runCatching { playFocus.requestFocus() }.isSuccess
+    var lastIdx by remember { mutableStateOf(0) }
+    var lastOff by remember { mutableStateOf(0) }
+    var chipsVis by remember { mutableStateOf(true) }
 
-    Column(Modifier.fillMaxWidth().background(if (scrolled) barBg else Color.Transparent).padding(top = statusTop)) {
+    LaunchedEffect(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) {
+        val i = listState.firstVisibleItemIndex
+        val o = listState.firstVisibleItemScrollOffset
+        if (i == 0 && o < 45) chipsVis = true
+        else if (i > lastIdx || (i == lastIdx && o > lastOff + 14)) chipsVis = false
+        else if (i < lastIdx || (i == lastIdx && o < lastOff - 14)) chipsVis = true
+        lastIdx = i
+        lastOff = o
+    }
+
+    fun toPlay(e: KeyEvent): Boolean {
+        if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown) {
+            runCatching { playFocus.requestFocus() }
+            return true
+        }
+        return false
+    }
+
+    val barBg = if (scrolled) Color(0xE80A0A0F) else ambient.copy(alpha = 0.25f)
+    Column(
+        Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(barBg, if (scrolled) Color(0xCC0A0A0F) else Color.Transparent)))
+            .padding(top = statusTop)
+    ) {
         Row(
-            Modifier.fillMaxWidth().height(50.dp).padding(horizontal = if (isTv) 24.dp else 16.dp),
+            Modifier.fillMaxWidth().height(54.dp).padding(horizontal = if (isTv) 24.dp else 14.dp),
             Arrangement.SpaceBetween,
             Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Image(painterResource(R.drawable.ic_netflix_short_logo), "Home", Modifier.size(26.dp))
-                Text("Home", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Image(painterResource(R.drawable.ic_netflix_short_logo), "Netflix", Modifier.size(32.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    filter ?: "Home",
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 TopIcon(::toPlay, onCast) { NetflixCastIcon() }
                 TopIcon(::toPlay, onDownloads) { NetflixDownloadIcon() }
                 TopIcon(::toPlay, onBell) { NetflixBellIcon() }
             }
         }
+
         AnimatedVisibility(
-            visible = !scrolled || isTv,
-            enter = fadeIn(tween(150)) + expandVertically(tween(150)),
-            exit = fadeOut(tween(120)) + shrinkVertically(tween(120))
+            visible = chipsVis && !showCats,
+            enter = expandVertically(tween(170)) + fadeIn(tween(150)),
+            exit = shrinkVertically(tween(170)) + fadeOut(tween(150))
         ) {
             LazyRow(
-                Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(start = if (isTv) 24.dp else 14.dp, end = 14.dp, top = 2.dp, bottom = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                contentPadding = PaddingValues(horizontal = if (isTv) 24.dp else 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (filter != null) {
-                    item("clr") {
+                    item(key = "clr") {
+                        var f by remember { mutableStateOf(false) }
                         Box(
-                            Modifier.size(34.dp).clip(CircleShape)
-                                .background(Color(0x28FFFFFF))
-                                .border(0.8.dp, Color(0x3DFFFFFF), CircleShape)
+                            Modifier.size(34.dp).graphicsLayer { val s = if (f) 1.08f else 1f; scaleX = s; scaleY = s }
+                                .clip(CircleShape).background(Color(0x36FFFFFF))
+                                .border(if (f) 2.dp else 0.9.dp, if (f) Color.White else Color(0x52FFFFFF), CircleShape)
+                                .onFocusChanged { f = it.isFocused }
+                                .onPreviewKeyEvent(::toPlay)
                                 .clickable { onFilter(null) },
                             Alignment.Center
                         ) {
-                            Icon(Icons.Filled.Close, "Clear", tint = Color.White, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.Close, "Reset", tint = Color.White, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
-                if (filter == null || filter == Tab.TV_SHOWS) {
-                    item("tv") {
-                        GlassChip(Tab.TV_SHOWS, filter == Tab.TV_SHOWS, true, false, ::toPlay) {
-                            onFilter(if (filter == Tab.TV_SHOWS) null else Tab.TV_SHOWS)
-                        }
+                item(key = "shows") {
+                    TopChip("Shows", filter == Tab.TV_SHOWS, false, ::toPlay) {
+                        onFilter(if (filter == Tab.TV_SHOWS) null else Tab.TV_SHOWS)
                     }
                 }
-                if (filter == null || filter == Tab.MOVIES) {
-                    item("mv") {
-                        GlassChip(Tab.MOVIES, filter == Tab.MOVIES, false, false, ::toPlay) {
-                            onFilter(if (filter == Tab.MOVIES) null else Tab.MOVIES)
-                        }
+                item(key = "movies") {
+                    TopChip("Movies", filter == Tab.MOVIES, false, ::toPlay) {
+                        onFilter(if (filter == Tab.MOVIES) null else Tab.MOVIES)
                     }
                 }
-                if (filter == null) {
-                    item("nh") { GlassChip("New & Hot", false, false, false, ::toPlay, onNewHot) }
+                if (isTv) {
+                    item(key = "nh") { TopChip("New & Hot", false, false, ::toPlay, onNewHot) }
                 }
-                item("cat") { GlassChip(Tab.CATEGORIES, showCats, true, true, ::toPlay, onCats) }
+                item(key = "cats") { TopChip("Categories", false, true, ::toPlay, onCats) }
             }
         }
     }
 }
 
 @Composable
-private fun TopIcon(onDown: (KeyEvent) -> Boolean, onClick: () -> Unit, draw: @Composable () -> Unit) {
+private fun TopIcon(onDown: (KeyEvent) -> Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
     var f by remember { mutableStateOf(false) }
     Box(
-        Modifier.size(38.dp)
-            .graphicsLayer { val s = if (f) 1.10f else 1f; scaleX = s; scaleY = s }
-            .clip(CircleShape)
-            .background(if (f) Color(0x36FFFFFF) else Color.Transparent)
+        Modifier.size(38.dp).graphicsLayer { val s = if (f) 1.08f else 1f; scaleX = s; scaleY = s }
+            .clip(CircleShape).background(if (f) Color(0x36FFFFFF) else Color.Transparent)
             .border(if (f) 1.6.dp else 0.dp, if (f) Color.White else Color.Transparent, CircleShape)
-            .onPreviewKeyEvent(onDown)
             .onFocusChanged { f = it.isFocused }
+            .onPreviewKeyEvent(onDown)
             .clickable(onClick = onClick),
         Alignment.Center
-    ) { draw() }
+    ) { content() }
 }
 
 @Composable
-private fun GlassChip(
-    label: String,
-    sel: Boolean,
-    isPill: Boolean,
-    chevron: Boolean,
-    onDown: (KeyEvent) -> Boolean,
-    onClick: () -> Unit
-) {
+private fun TopChip(label: String, sel: Boolean, arrow: Boolean, onDown: (KeyEvent) -> Boolean, onClick: () -> Unit) {
     var f by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(if (isPill) 50 else 30)
+    val shape = RoundedCornerShape(50)
     Row(
-        Modifier.height(34.dp)
-            .graphicsLayer { val s = if (f) 1.06f else 1f; scaleX = s; scaleY = s }
+        Modifier.height(34.dp).graphicsLayer { val s = if (f) 1.06f else 1f; scaleX = s; scaleY = s }
             .clip(shape)
-            .background(if (sel) Color.White else Color(0x28FFFFFF))
-            .border(if (f) 1.8.dp else 0.8.dp, if (f) Color.White else Color(0x3DFFFFFF), shape)
-            .onPreviewKeyEvent(onDown)
+            .background(if (sel) Color.White else if (f) Color(0x45FFFFFF) else Color(0x28FFFFFF))
+            .border(if (f) 2.dp else 0.9.dp, if (f || sel) Color.White else Color(0x48FFFFFF), shape)
             .onFocusChanged { f = it.isFocused }
+            .onPreviewKeyEvent(onDown)
             .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
+            .padding(horizontal = 15.dp),
+        Arrangement.Center,
+        Alignment.CenterVertically
     ) {
-        Text(label, color = if (sel) Color.Black else Color.White, fontSize = 12.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1)
-        if (chevron) {
-            Icon(Icons.Filled.KeyboardArrowDown, null, tint = if (sel) Color.Black else Color.White, modifier = Modifier.size(15.dp))
+        Text(
+            label,
+            color = if (sel) Color.Black else Color.White,
+            fontSize = 13.sp,
+            fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold,
+            maxLines = 1
+        )
+        if (arrow) {
+            Icon(
+                Icons.Filled.KeyboardArrowDown,
+                null,
+                tint = if (sel) Color.Black else Color.White,
+                modifier = Modifier.size(16.dp).padding(start = 2.dp)
+            )
         }
     }
 }
