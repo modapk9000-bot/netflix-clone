@@ -91,7 +91,7 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
 
     val apiName = cached?.apiName?.takeIf { it.isNotBlank() }
     val title = data?.title?.takeIf { PluginRepository.isRealTitle(it, apiName) } ?: quick?.title?.takeIf { PluginRepository.isRealTitle(it, apiName) } ?: cached?.title?.takeIf { PluginRepository.isRealTitle(it, apiName) } ?: fTitle.takeIf { PluginRepository.isRealTitle(it, apiName) } ?: ""
-    val playTitle = title.ifBlank { "Nightflix" }
+    val playTitle = title.ifBlank { "Netflix" }
     val hero = PluginRepository.toBackdropUrl(data?.backdropUrl ?: quick?.backdropUrl ?: data?.posterUrl ?: cached?.posterUrl ?: fPoster)
     val posterSave = data?.posterUrl ?: quick?.posterUrl ?: cached?.posterUrl ?: fPoster
     val isSeries = data?.isSeries ?: quick?.isSeries ?: false
@@ -186,7 +186,7 @@ private fun DetailsUi(act: AppCompatActivity, id: Int, fTitle: String, fPoster: 
                             { inMyList = WatchHistoryStore.toggleMyList(act, savedEntry()); Toast.makeText(act, if (inMyList) "Added to My List" else "Removed from My List", Toast.LENGTH_SHORT).show() },
                             { showRate = !showRate }, { showRate = false },
                             { r -> rating = WatchHistoryStore.setRating(act, savedEntry(), r); showRate = false },
-                            { act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Watch $playTitle on Nightflix") }, "Share")) },
+                            { act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Watch $playTitle on Netflix") }, "Share")) },
                             { dlTop() }
                         )
                     }
