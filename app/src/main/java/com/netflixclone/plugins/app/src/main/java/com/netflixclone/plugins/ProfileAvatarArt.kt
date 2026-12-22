@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -16,11 +17,17 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Precision
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -103,8 +110,16 @@ internal fun RenderProfileAvatar(profile: UserProfile, sizeDp: Dp, bordered: Boo
                 .border(if (bordered) 2.dp else 0.dp, if (bordered) Color.White else Color.Transparent, RoundedCornerShape(rad)),
             Alignment.Center
         ) {
+            val ctx = LocalContext.current
+            val den = LocalDensity.current
+            val px = remember(url, sizeDp, den) { with(den) { sizeDp.toPx() }.roundToInt().coerceIn(64, 512) }
+            val req = remember(url, px) {
+                ImageRequest.Builder(ctx).data(url).size(px, px).precision(Precision.INEXACT)
+                    .allowRgb565(false).memoryCachePolicy(CachePolicy.ENABLED).diskCachePolicy(CachePolicy.ENABLED)
+                    .crossfade(100).build()
+            }
             AsyncImage(
-                model = url,
+                model = req,
                 contentDescription = profile.name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
