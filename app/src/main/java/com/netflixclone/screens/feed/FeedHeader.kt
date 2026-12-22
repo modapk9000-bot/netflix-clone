@@ -20,11 +20,13 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,7 +68,9 @@ fun FeedHeader(
     val cached = remember(mediaId) { PluginRepository.getCachedItem(mediaId) }
     val metaVer = PluginRepository.metaVersion
     var quick by remember(mediaId, metaVer) { mutableStateOf(if (isPlugin) PluginRepository.getQuickMeta(context, mediaId) else null) }
-    var inMyList by remember(mediaId) { mutableStateOf(WatchHistoryStore.isInMyList(context, mediaId)) }
+    val histVer = WatchHistoryStore.version
+    val profId = ProfileStore.activeProfile.id
+    var inMyList by remember(mediaId, histVer, profId) { mutableStateOf(WatchHistoryStore.isInMyList(context, mediaId)) }
 
     DisposableEffect(lifecycle, mediaId) {
         val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) inMyList = WatchHistoryStore.isInMyList(context, mediaId) }
@@ -84,7 +88,7 @@ fun FeedHeader(
 
     val baseTitle = when (data) { is Media.Movie -> data.title; is Media.Tv -> data.name; else -> "" }
     val sourceBadge = cached?.apiName?.takeIf { it.isNotBlank() }
-    val title = quick?.title?.takeIf { it.isNotBlank() } ?: baseTitle.takeIf { it.isNotBlank() && !it.equals(sourceBadge, true) } ?: ""
+    val title = quick?.title?.takeIf { PluginRepository.isRealTitle(it, sourceBadge) } ?: baseTitle.takeIf { PluginRepository.isRealTitle(it, sourceBadge) } ?: ""
     val isSeries = quick?.isSeries ?: (data is Media.Tv)
     val basePoster = when (data) { is Media.Movie -> data.getPosterUrl(ImageSize.ORIGINAL); is Media.Tv -> data.getPosterUrl(ImageSize.ORIGINAL); else -> null }
     val heroImage = if (isTv) quick?.backdropUrl ?: PluginRepository.toBackdropUrl(basePoster) else quick?.posterUrl ?: basePoster
@@ -147,9 +151,9 @@ fun FeedHeader(
         ) {
             AsyncImage(imgReq, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             Image(painterResource(R.drawable.ic_netflix_short_logo), null, Modifier.align(Alignment.TopStart).padding(12.dp).size(22.dp))
-            Box(Modifier.fillMaxWidth().fillMaxHeight(0.56f).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB80A0A10), Color(0xF508080C), Color(0xFF08080C)))))
+            Box(Modifier.fillMaxWidth().fillMaxHeight(0.64f).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x6608080C), Color(0xD908080C), Color(0xFA08080C), Color(0xFF08080C)))))
             Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (title.isNotBlank()) Text(title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black, letterSpacing = 0.4.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (title.isNotBlank()) Text(title, style = TextStyle(color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black, letterSpacing = 0.4.sp, textAlign = TextAlign.Center, shadow = Shadow(Color.Black, Offset(0f, 3f), 10f)), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (metaLine.isNotBlank()) { Spacer(Modifier.height(6.dp)); Text(metaLine, color = Color(0xFFE6E8F0), fontSize = 12.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 Spacer(Modifier.height(14.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -193,3 +197,4 @@ val sampleMovie = Media.Movie(475557, "Joker", "/mZuAPY4ETMQPHhCXIcJ90kd6RaS.jpg
 @Composable
 @Preview
 fun FeedHeaderPreview() { Box(Modifier.width(411.dp).height(731.dp).background(Color.Black)) { FeedHeader(sampleMovie, onInfoClick = {}) } }
+
