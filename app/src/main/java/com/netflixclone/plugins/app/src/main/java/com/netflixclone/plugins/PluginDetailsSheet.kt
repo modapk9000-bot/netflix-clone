@@ -101,7 +101,7 @@ internal fun PluginDetailsSheet(
 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     Box(Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1E1E26)), Alignment.Center) {
-                        if (!item.iconUrl.isNullOrBlank()) AsyncImage(item.iconUrl, item.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        if (!item.iconUrl.isNullOrBlank()) AsyncImage(rememberSizedImageReq(item.iconUrl, 54.dp, 54.dp, allowRgb565 = false, crossfadeMs = 100), item.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         else Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(26.dp))
                     }
                     Column(Modifier.weight(1f)) {
@@ -187,4 +187,3 @@ private fun resolveBrowserUrl(explicitRepo: String?, pluginUrl: String, savedRep
     if (jsDelivr != null) return "https://github.com/${jsDelivr.groupValues[1]}/${jsDelivr.groupValues[2]}"
     return src.takeIf { it.startsWith("http", true) }
 }
-
