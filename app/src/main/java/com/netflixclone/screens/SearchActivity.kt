@@ -34,16 +34,18 @@ import androidx.compose.ui.platform.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.netflixclone.data_models.Media
-import com.netflixclone.plugins.PluginManager
-import com.netflixclone.plugins.PluginRepository
+import com.netflixclone.plugins.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 class SearchActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -72,11 +74,13 @@ private fun mediaInfo(media: Media): Triple<Int, String, String?> = when (media)
 @Composable
 private fun NetflixSearchScreen(act: AppCompatActivity, onOpen: (Media) -> Unit) {
     val focus = LocalFocusManager.current; val kb = LocalSoftwareKeyboardController.current
-    val scope = rememberCoroutineScope(); val cfg = LocalConfiguration.current
+    val scope = rememberCoroutineScope(); val lifecycle = LocalLifecycleOwner.current
+    val cfg = LocalConfiguration.current
     val isTv = remember(cfg) { (cfg.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION || cfg.screenWidthDp > cfg.screenHeightDp }
     val cols = if (isTv) 5 else 3; val padX = if (isTv) 24.dp else 14.dp
 
-    val activeProviders = remember { PluginManager.getInstance(act).getActiveApis().map { it.name }.distinct().sorted() }
+    fun loadProviders() = runCatching { PluginManager.getInstance(act).getActiveApis().map { it.name }.distinct().sorted() }.getOrDefault(emptyList())
+    var activeProviders by remember { mutableStateOf(loadProviders()) }
     val multiProv = activeProviders.size > 1
     val providers = remember(activeProviders) { if (multiProv) listOf("All") + activeProviders else activeProviders }
     val topItems = remember { PluginRepository.getPopularCachedItems(limit = 24) }
@@ -85,9 +89,25 @@ private fun NetflixSearchScreen(act: AppCompatActivity, onOpen: (Media) -> Unit)
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf("All") }
     var results by remember { mutableStateOf<List<Media>>(emptyList()) }
+    var outcome by remember { mutableStateOf<SearchOutcome?>(null) }
     var searching by remember { mutableStateOf(false) }
+    var retryTick by remember { mutableStateOf(0) }
     var recent by remember { mutableStateOf(SearchHistoryStore.getAll(act)) }
     var busyPlayId by remember { mutableStateOf(0) }
+    val searchToken = remember { AtomicInteger(0) }
+
+    DisposableEffect(lifecycle) {
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) {
+                val refreshed = loadProviders()
+                activeProviders = refreshed
+                if (selected != "All" && refreshed.none { it.equals(selected, true) }) selected = "All"
+                recent = SearchHistoryStore.getAll(act)
+            }
+        }
+        lifecycle.lifecycle.addObserver(obs)
+        onDispose { lifecycle.lifecycle.removeObserver(obs) }
+    }
 
     LaunchedEffect(topItems) {
         if (topItems.isNotEmpty()) PluginRepository.prefillMissingMeta(act, topItems.map { mediaInfo(it).first })
@@ -118,10 +138,10 @@ private fun NetflixSearchScreen(act: AppCompatActivity, onOpen: (Media) -> Unit)
             val targetUrl = if (det?.isSeries == true) ep?.data else det?.movieDataUrl
             if (det == null || targetUrl.isNullOrBlank()) { busyPlayId = 0; onOpen(media); return@launch }
             val epTag = ep?.let { "S${it.season ?: 1} E${it.episode ?: 1}" }
-            val lbl = if (epTag != null) "${det.title.ifBlank { title }} $epTag" else det.title.ifBlank { title }
+            val safeTitle = det.title.ifBlank { title.ifBlank { "Nightflix" } }
+            val lbl = if (epTag != null) "$safeTitle $epTag" else safeTitle
             PluginRepository.extractPlayableLinks(act, id, targetUrl).onSuccess { links ->
                 busyPlayId = 0; val best = links.first()
-                PluginRepository.lastStreamHeaders = buildMap { putAll(best.headers); if (best.referer.isNotBlank() && !containsKey("Referer")) put("Referer", best.referer) }
                 PlayerActivity.start(act, lbl, best.url, mediaId = id, episodeLabel = epTag, posterUrl = det.posterUrl ?: poster, isSeries = det.isSeries)
             }.onFailure { busyPlayId = 0; onOpen(media) }
         }
@@ -129,21 +149,34 @@ private fun NetflixSearchScreen(act: AppCompatActivity, onOpen: (Media) -> Unit)
 
     BackHandler(enabled = query.isNotEmpty()) { query = ""; focus.clearFocus(); kb?.hide() }
 
-    LaunchedEffect(query, selected) {
+    LaunchedEffect(query, selected, retryTick, activeProviders) {
         val clean = query.trim()
-        if (clean.isEmpty()) { results = emptyList(); searching = false; return@LaunchedEffect }
-        results = emptyList(); searching = true; delay(280L)
-        val finalRes = PluginRepository.searchAllPluginsProgressive(act, clean, if (!multiProv || selected == "All") null else selected) { partial ->
-            results = partial
+        val token = searchToken.incrementAndGet()
+        if (clean.isEmpty()) { results = emptyList(); outcome = null; searching = false; return@LaunchedEffect }
+        results = emptyList(); outcome = null; searching = true
+        delay(280L)
+        if (token != searchToken.get()) return@LaunchedEffect
+        val finalOutcome = PluginRepository.searchAllPluginsWithStatus(
+            act, clean, if (!multiProv || selected == "All") null else selected
+        ) { partial ->
+            if (token == searchToken.get()) results = partial
         }
-        results = finalRes
-        searching = false
+        if (token == searchToken.get()) {
+            results = finalOutcome.items; outcome = finalOutcome; searching = false
+        }
     }
 
     fun realTitle(id: Int, raw: String, src: String?): String {
         val qm = PluginRepository.getQuickMeta(act, id)?.title
         if (PluginRepository.isRealTitle(qm, src)) return qm!!.trim()
         return if (PluginRepository.isRealTitle(raw, src)) raw.trim() else ""
+    }
+
+    val curOutcome = outcome
+    val skippedCount = (curOutcome?.failedCount ?: 0) + (curOutcome?.timedOutCount ?: 0)
+    val allFailed = curOutcome != null && curOutcome.queriedCount > 0 && skippedCount >= curOutcome.queriedCount
+    val hasLocalDownloads = remember(curOutcome?.isOffline) {
+        curOutcome?.isOffline == true && DownloadStore.getAll(act).any { it.localPath.isNotBlank() && File(it.localPath).exists() }
     }
 
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
@@ -185,12 +218,7 @@ private fun NetflixSearchScreen(act: AppCompatActivity, onOpen: (Media) -> Unit)
         when {
             query.trim().isEmpty() -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (recent.isNotEmpty()) item(key = "recent_block") {
-                    RecentSearchesSection(
-                        recent, padX,
-                        onSelect = { term -> query = term; focus.clearFocus(); kb?.hide() },
-                        onRemove = { term -> recent = SearchHistoryStore.remove(act, term) },
-                        onClearAll = { recent = SearchHistoryStore.clear(act) }
-                    )
+                    RecentSearchesSection(recent, padX, { term -> query = term; focus.clearFocus(); kb?.hide() }, { term -> recent = SearchHistoryStore.remove(act, term) }, { recent = SearchHistoryStore.clear(act) })
                 }
                 item(key = "top_hdr") { Text("Recommended TV Shows & Movies", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = padX, vertical = 4.dp)) }
                 if (topItems.isEmpty()) item(key = "empty_rec") { Box(Modifier.fillMaxWidth().padding(top = 80.dp), Alignment.Center) { Text("Type a title to search shows, movies & anime", color = Color(0xFF8C8C98), fontSize = 14.sp) } }
@@ -209,16 +237,27 @@ private fun NetflixSearchScreen(act: AppCompatActivity, onOpen: (Media) -> Unit)
                     Spacer(Modifier.height(10.dp)); Text("Searching...", color = Color(0xFF9A9AA8), fontSize = 13.sp)
                 }
             }
-            results.isEmpty() -> Box(Modifier.fillMaxSize().padding(horizontal = 32.dp), Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Oh darn. We don't have that.", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                    Text("Try searching for another movie, show, or anime.", color = Color(0xFF9A9AA8), fontSize = 13.5.sp, textAlign = TextAlign.Center)
-                }
-            }
+            results.isEmpty() && curOutcome?.isOffline == true -> SearchStatusBox(
+                "You're offline", "Check your internet connection to search online, or watch your saved downloads.",
+                "Retry", { retryTick++ },
+                if (hasLocalDownloads) "Go to Downloads" else null, { TabSignals.openOverlay("downloads"); act.finish() }
+            )
+            results.isEmpty() && curOutcome != null && curOutcome.queriedCount == 0 -> SearchStatusBox(
+                "No active sources", curOutcome.errorDetail ?: "Enable a streaming source in Extensions to search.",
+                "Open Extensions", { act.startActivity(Intent(act, PluginsActivity::class.java)) }
+            )
+            results.isEmpty() && allFailed -> SearchStatusBox(
+                "Couldn't reach sources", curOutcome?.errorDetail ?: "Sources timed out or failed to respond. Please try again.",
+                "Retry", { retryTick++ }
+            )
+            results.isEmpty() -> SearchStatusBox(
+                "Oh darn. We don't have that.", "Try searching for another movie, show, or anime."
+            )
             else -> {
                 Row(Modifier.fillMaxWidth().padding(horizontal = padX, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Movies & TV (${results.size})", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     if (searching) CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    else if (skippedCount > 0) Text("•  $skippedCount source${if (skippedCount == 1) "" else "s"} unavailable", color = Color(0xFF9E9EA8), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = padX, end = padX, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(results.chunked(cols)) { row ->
