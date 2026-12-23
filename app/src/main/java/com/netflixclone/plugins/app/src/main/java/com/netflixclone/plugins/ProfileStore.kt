@@ -1,7 +1,6 @@
 package com.netflixclone.plugins
 
 import android.content.Context
-import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -16,10 +15,13 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
@@ -28,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.fragment.app.FragmentActivity
+import com.netflixclone.screens.NightflixDevice
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -167,14 +170,25 @@ fun ProfileAvatarBox(profile: UserProfile, sizeDp: Dp, bordered: Boolean = false
 }
 
 @Composable
-fun WhoIsWatchingOverlay(act: FragmentActivity, targetCenter: Offset? = null, targetSizePx: Float = 0f, onSelected: () -> Unit) {
+fun WhoIsWatchingOverlay(
+    act: FragmentActivity,
+    targetCenter: Offset? = null,
+    targetSizePx: Float = 0f,
+    onManage: (() -> Unit)? = null,
+    onSelected: () -> Unit
+) {
     val cfg = LocalConfiguration.current; val d = LocalDensity.current
-    val isTv = remember(cfg) { (cfg.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION || cfg.screenWidthDp > cfg.screenHeightDp }
-    val avDp = if (isTv) 104.dp else 96.dp; val avPx = with(d) { avDp.toPx() }
-    val zoomScale = if (isTv) 1.38f else 1.62f
+    val isTv = remember(act) { NightflixDevice.isTv(act) }
+    val avDp = if (isTv) 114.dp else 96.dp; val avPx = with(d) { avDp.toPx() }
+    val zoomScale = if (isTv) 1.32f else 1.62f
     val zoomShiftUpDp = if (isTv) 28.dp else 36.dp
     val spinnerOffsetDp = (avDp * zoomScale) / 2f - zoomShiftUpDp + 24.dp
     val list = ProfileStore.profiles
+
+    val focusRequesters = remember(list.size) { List(list.size) { FocusRequester() } }
+    val initialIdx = remember(list) {
+        list.indexOfFirst { it.id == ProfileStore.activeProfile.id }.takeIf { it >= 0 } ?: 0
+    }
 
     var rootPos by remember { mutableStateOf(Offset.Zero) }
     var ovW by remember { mutableStateOf(with(d) { cfg.screenWidthDp.dp.toPx() }) }
@@ -191,6 +205,13 @@ fun WhoIsWatchingOverlay(act: FragmentActivity, targetCenter: Offset? = null, ta
     var picked by remember { mutableStateOf<UserProfile?>(null) }
     var animReady by remember { mutableStateOf(false) }
     var stage by remember { mutableStateOf(0) }
+
+    LaunchedEffect(list.size, initialIdx, picked) {
+        if (picked == null && list.isNotEmpty() && initialIdx in focusRequesters.indices) {
+            delay(110L)
+            runCatching { focusRequesters[initialIdx].requestFocus() }
+        }
+    }
 
     val tx = remember { Animatable(0f) }; val ty = remember { Animatable(0f) }
     val sc = remember { Animatable(1f) }; val avAlpha = remember { Animatable(1f) }
@@ -212,7 +233,7 @@ fun WhoIsWatchingOverlay(act: FragmentActivity, targetCenter: Offset? = null, ta
         val cx = (w0 - avPx) / 2f; val cy = (h0 - avPx) / 2f - with(d) { zoomShiftUpDp.toPx() }
         val zoom = tween<Float>(300, easing = FastOutSlowInEasing)
         coroutineScope { launch { tx.animateTo(cx, zoom) }; launch { ty.animateTo(cy, zoom) }; launch { sc.animateTo(zoomScale, zoom) } }
-        stage = 2; delay(360L); stage = 3
+        stage = 2; delay(340L); stage = 3
 
         val w1 = latestW.coerceAtLeast(1f); val h1 = latestH.coerceAtLeast(1f); val rp1 = latestRootPos
         val tc = latestTarget
@@ -233,19 +254,78 @@ fun WhoIsWatchingOverlay(act: FragmentActivity, targetCenter: Offset? = null, ta
     }) {
         if (gridAlpha > 0.01f) {
             Column(Modifier.fillMaxSize().graphicsLayer { alpha = gridAlpha; scaleX = gridScale; scaleY = gridScale }.statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.fillMaxWidth().height(56.dp), Alignment.Center) { Text("Who's Watching?", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold) }
+                Box(Modifier.fillMaxWidth().height(if (isTv) 76.dp else 56.dp), Alignment.Center) {
+                    Text("Who's Watching?", color = Color.White, fontSize = if (isTv) 26.sp else 21.sp, fontWeight = FontWeight.Bold)
+                }
                 Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
-                    LazyVerticalGrid(GridCells.Fixed(if (isTv) 4 else 2), Modifier.widthIn(max = if (isTv) 620.dp else 284.dp), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(24.dp), contentPadding = PaddingValues(10.dp)) {
-                        items(list, key = { it.id }) { prof ->
-                            var f by remember { mutableStateOf(false) }; val hide = animReady && picked?.id == prof.id
-                            Column(Modifier.graphicsLayer { val s = if (f) 1.06f else 1f; scaleX = s; scaleY = s; alpha = if (hide) 0f else 1f }.onFocusChanged { f = it.isFocused }.clickable(enabled = picked == null) { ProfileStore.select(act, prof); picked = prof }, horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(Modifier.onGloballyPositioned { posMap[prof.id] = it.positionInWindow() }) {
-                                    ProfileAvatarBox(prof, avDp, bordered = f)
-                                    if (prof.isKids && prof.avatarUrl != null) {
-                                        Text("KIDS", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Black, modifier = Modifier.align(Alignment.TopStart).padding(5.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xD9E50914)).padding(horizontal = 5.dp, vertical = 1.dp))
-                                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        LazyVerticalGrid(
+                            GridCells.Fixed(if (isTv) list.size.coerceIn(1, 5) else 2),
+                            Modifier.widthIn(max = if (isTv) 760.dp else 284.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (isTv) 28.dp else 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(24.dp),
+                            contentPadding = PaddingValues(14.dp)
+                        ) {
+                            itemsIndexed(list, key = { _, it -> it.id }) { idx, prof ->
+                                var f by remember { mutableStateOf(false) }
+                                val hide = animReady && picked?.id == prof.id
+                                fun choose() {
+                                    if (picked == null) { ProfileStore.select(act, prof); picked = prof }
                                 }
-                                Spacer(Modifier.height(9.dp)); Text(prof.name, color = Color(0xFFE6E6EE), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Column(
+                                    Modifier
+                                        .graphicsLayer { val s = if (f) 1.09f else 1f; scaleX = s; scaleY = s; alpha = if (hide) 0f else 1f }
+                                        .focusRequester(focusRequesters[idx])
+                                        .onFocusChanged { f = it.isFocused || it.hasFocus }
+                                        .onPreviewKeyEvent { ev ->
+                                            if (ev.type == KeyEventType.KeyDown && (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter)) {
+                                                choose(); true
+                                            } else false
+                                        }
+                                        .clickable(enabled = picked == null, onClick = ::choose)
+                                        .padding(4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        Modifier.onGloballyPositioned { posMap[prof.id] = it.positionInWindow() }
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .border(if (f) 3.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
+                                    ) {
+                                        ProfileAvatarBox(prof, avDp, bordered = f)
+                                        if (prof.isKids && prof.avatarUrl != null) {
+                                            Text("KIDS", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Black, modifier = Modifier.align(Alignment.TopStart).padding(5.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xD9E50914)).padding(horizontal = 5.dp, vertical = 1.dp))
+                                        }
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(
+                                        prof.name,
+                                        color = if (f) Color.White else Color(0xFFB4B4C2),
+                                        fontSize = if (isTv) 16.sp else 15.sp,
+                                        fontWeight = if (f) FontWeight.ExtraBold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        if (isTv && onManage != null) {
+                            Spacer(Modifier.height(22.dp))
+                            var mf by remember { mutableStateOf(false) }
+                            Row(
+                                Modifier
+                                    .graphicsLayer { val s = if (mf) 1.06f else 1f; scaleX = s; scaleY = s }
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (mf) Color.White else Color(0x22FFFFFF))
+                                    .border(if (mf) 2.dp else 1.dp, if (mf) Color.White else Color(0x44FFFFFF), RoundedCornerShape(8.dp))
+                                    .onFocusChanged { mf = it.isFocused || it.hasFocus }
+                                    .clickable { onManage() }
+                                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Filled.Edit, null, tint = if (mf) Color.Black else Color.White, modifier = Modifier.size(16.dp))
+                                Text("Manage Profiles", color = if (mf) Color.Black else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -261,13 +341,20 @@ fun WhoIsWatchingOverlay(act: FragmentActivity, targetCenter: Offset? = null, ta
 
 @Composable
 fun ManageProfilesOverlay(act: FragmentActivity, onClose: () -> Unit) {
-    val cfg = LocalConfiguration.current
-    val isTv = remember(cfg) { (cfg.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION || cfg.screenWidthDp > cfg.screenHeightDp }
-    val avDp = if (isTv) 104.dp else 96.dp; val list = ProfileStore.profiles
+    val isTv = remember(act) { NightflixDevice.isTv(act) }
+    val avDp = if (isTv) 110.dp else 96.dp; val list = ProfileStore.profiles
     var editingProfile by remember { mutableStateOf<UserProfile?>(null) }
     var showEditor by remember { mutableStateOf(false) }
+    val firstFocus = remember { FocusRequester() }
 
     BackHandler(enabled = !showEditor) { onClose() }
+
+    LaunchedEffect(showEditor, list.size) {
+        if (!showEditor && list.isNotEmpty()) {
+            delay(100L)
+            runCatching { firstFocus.requestFocus() }
+        }
+    }
 
     if (showEditor) {
         NetflixProfileEditorScreen(act, editingProfile, list.size > 1, list.size % 8) { showEditor = false }
@@ -276,28 +363,62 @@ fun ManageProfilesOverlay(act: FragmentActivity, onClose: () -> Unit) {
 
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(38.dp).clip(CircleShape).clickable(onClick = onClose), Alignment.Center) { Icon(Icons.Filled.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(22.dp)) }
+            var bf by remember { mutableStateOf(false) }
+            Box(
+                Modifier.size(38.dp).clip(CircleShape)
+                    .background(if (bf) Color(0x36FFFFFF) else Color.Transparent)
+                    .border(if (bf) 2.dp else 0.dp, if (bf) Color.White else Color.Transparent, CircleShape)
+                    .onFocusChanged { bf = it.isFocused || it.hasFocus }
+                    .clickable(onClick = onClose),
+                Alignment.Center
+            ) { Icon(Icons.Filled.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(22.dp)) }
             Spacer(Modifier.width(10.dp)); Text("Manage Profiles", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         }
         Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
-            LazyVerticalGrid(GridCells.Fixed(if (isTv) 4 else 2), Modifier.widthIn(max = if (isTv) 620.dp else 284.dp), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(24.dp), contentPadding = PaddingValues(10.dp)) {
-                items(list, key = { it.id }) { prof ->
+            LazyVerticalGrid(
+                GridCells.Fixed(if (isTv) (list.size + if (list.size < 5) 1 else 0).coerceIn(1, 5) else 2),
+                Modifier.widthIn(max = if (isTv) 760.dp else 284.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
+                contentPadding = PaddingValues(14.dp)
+            ) {
+                itemsIndexed(list, key = { _, it -> it.id }) { idx, prof ->
                     var f by remember { mutableStateOf(false) }
-                    Column(Modifier.graphicsLayer { val s = if (f) 1.06f else 1f; scaleX = s; scaleY = s }.onFocusChanged { f = it.isFocused }.clickable { editingProfile = prof; showEditor = true }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.size(avDp), Alignment.Center) {
+                    Column(
+                        Modifier
+                            .graphicsLayer { val s = if (f) 1.08f else 1f; scaleX = s; scaleY = s }
+                            .then(if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier)
+                            .onFocusChanged { f = it.isFocused || it.hasFocus }
+                            .clickable { editingProfile = prof; showEditor = true }
+                            .padding(4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            Modifier.size(avDp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(if (f) 3.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(10.dp)),
+                            Alignment.Center
+                        ) {
                             ProfileAvatarBox(prof, avDp, bordered = f)
                             Box(Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(Color(0x78000000)), Alignment.Center) {
                                 Icon(Icons.Filled.Edit, "Edit ${prof.name}", tint = Color.White, modifier = Modifier.size(28.dp))
                             }
                         }
-                        Spacer(Modifier.height(8.dp)); Text(prof.name, color = Color(0xFFE6E6EE), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(8.dp)); Text(prof.name, color = if (f) Color.White else Color(0xFFB4B4C2), fontSize = 15.sp, fontWeight = if (f) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 if (list.size < 5) item(key = "add_prof") {
                     var f by remember { mutableStateOf(false) }
-                    Column(Modifier.graphicsLayer { val s = if (f) 1.06f else 1f; scaleX = s; scaleY = s }.onFocusChanged { f = it.isFocused }.clickable { editingProfile = null; showEditor = true }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.size(avDp).clip(RoundedCornerShape(8.dp)).border(if (f) 2.dp else 1.5.dp, if (f) Color.White else Color(0xFF424242), RoundedCornerShape(8.dp)), Alignment.Center) { Icon(Icons.Filled.Add, "Add Profile", tint = Color.White, modifier = Modifier.size(38.dp)) }
-                        Spacer(Modifier.height(8.dp)); Text("Add Profile", color = Color(0xFFE6E6EE), fontSize = 15.sp)
+                    Column(
+                        Modifier
+                            .graphicsLayer { val s = if (f) 1.08f else 1f; scaleX = s; scaleY = s }
+                            .onFocusChanged { f = it.isFocused || it.hasFocus }
+                            .clickable { editingProfile = null; showEditor = true }
+                            .padding(4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(Modifier.size(avDp).clip(RoundedCornerShape(10.dp)).border(if (f) 3.dp else 1.5.dp, if (f) Color.White else Color(0xFF424242), RoundedCornerShape(10.dp)), Alignment.Center) { Icon(Icons.Filled.Add, "Add Profile", tint = Color.White, modifier = Modifier.size(38.dp)) }
+                        Spacer(Modifier.height(8.dp)); Text("Add Profile", color = if (f) Color.White else Color(0xFFB4B4C2), fontSize = 15.sp, fontWeight = if (f) FontWeight.Bold else FontWeight.Normal)
                     }
                 }
             }
