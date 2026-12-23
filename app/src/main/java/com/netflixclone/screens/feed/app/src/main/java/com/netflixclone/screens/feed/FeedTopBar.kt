@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -33,6 +34,7 @@ import com.netflixclone.R
 import com.netflixclone.screens.NetflixBellIcon
 import com.netflixclone.screens.NetflixCastIcon
 import com.netflixclone.screens.NetflixDownloadIcon
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun FeedErrorBox(
@@ -45,6 +47,8 @@ internal fun FeedErrorBox(
     onSwitch: () -> Unit
 ) {
     val dlLabel = if (downloadCount > 0) "Go to Downloads ($downloadCount)" else "Go to Downloads"
+    val primaryFocus = remember { FocusRequester() }
+    LaunchedEffect(isOffline) { delay(90L); runCatching { primaryFocus.requestFocus() } }
     Box(
         Modifier.fillMaxSize()
             .background(Brush.verticalGradient(listOf(if (isOffline) Color(0xFF12121A) else Color(0xFF1A1014), Color.Black)))
@@ -59,15 +63,16 @@ internal fun FeedErrorBox(
                 Text("You're offline", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
                 Text(
                     if (downloadCount > 0) "No internet connection. Watch your $downloadCount downloaded title${if (downloadCount == 1) "" else "s"} offline."
-                    else "Connect to the internet to browse Netflix, or check your saved downloads.",
+                    else "Connect to the internet to browse Nightflix, or check your saved downloads.",
                     color = Color(0xFFA0A0AC), fontSize = 13.5.sp, lineHeight = 19.sp, textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(6.dp))
-                Box(Modifier.height(44.dp).clip(RoundedCornerShape(8.dp)).background(Color.White).clickable(onClick = onOpenDownloads).padding(horizontal = 24.dp), Alignment.Center) {
+                var dlF by remember { mutableStateOf(false) }
+                Box(Modifier.height(44.dp).graphicsLayer { val s = if (dlF) 1.06f else 1f; scaleX = s; scaleY = s }.clip(RoundedCornerShape(8.dp)).background(Color.White).border(if (dlF) 2.5.dp else 0.dp, if (dlF) Color(0xFFE50914) else Color.Transparent, RoundedCornerShape(8.dp)).focusRequester(primaryFocus).onFocusChanged { dlF = it.isFocused || it.hasFocus }.clickable(onClick = onOpenDownloads).padding(horizontal = 24.dp), Alignment.Center) {
                     Text(dlLabel, color = Color.Black, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                 }
                 Row(
-                    Modifier.height(40.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x26FFFFFF)).border(0.8.dp, Color(0x36FFFFFF), RoundedCornerShape(8.dp)).clickable(onClick = onRetry).padding(horizontal = 18.dp),
+                    Modifier.height(40.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x26FFFFFF)).border(1.2.dp, Color(0x55FFFFFF), RoundedCornerShape(8.dp)).clickable(onClick = onRetry).padding(horizontal = 18.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(17.dp))
@@ -81,14 +86,16 @@ internal fun FeedErrorBox(
                 )
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    var rF by remember { mutableStateOf(false) }
                     Row(
-                        Modifier.height(42.dp).clip(RoundedCornerShape(8.dp)).background(Color.White).clickable(onClick = onRetry).padding(horizontal = 20.dp),
+                        Modifier.height(42.dp).graphicsLayer { val s = if (rF) 1.06f else 1f; scaleX = s; scaleY = s }.clip(RoundedCornerShape(8.dp)).background(Color.White).border(if (rF) 2.5.dp else 0.dp, if (rF) Color(0xFFE50914) else Color.Transparent, RoundedCornerShape(8.dp)).focusRequester(primaryFocus).onFocusChanged { rF = it.isFocused || it.hasFocus }.clickable(onClick = onRetry).padding(horizontal = 20.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(Icons.Filled.Refresh, null, tint = Color.Black, modifier = Modifier.size(18.dp))
                         Text("Retry", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     }
-                    Box(Modifier.height(42.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x28FFFFFF)).border(0.8.dp, Color(0x3DFFFFFF), RoundedCornerShape(8.dp)).clickable(onClick = onSwitch).padding(horizontal = 18.dp), Alignment.Center) {
+                    var sF by remember { mutableStateOf(false) }
+                    Box(Modifier.height(42.dp).graphicsLayer { val s = if (sF) 1.06f else 1f; scaleX = s; scaleY = s }.clip(RoundedCornerShape(8.dp)).background(if (sF) Color(0x45FFFFFF) else Color(0x28FFFFFF)).border(if (sF) 2.dp else 0.8.dp, if (sF) Color.White else Color(0x3DFFFFFF), RoundedCornerShape(8.dp)).onFocusChanged { sF = it.isFocused || it.hasFocus }.clickable(onClick = onSwitch).padding(horizontal = 18.dp), Alignment.Center) {
                         Text("Switch Source", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
@@ -154,7 +161,7 @@ internal fun FeedTopBar(
             Alignment.CenterVertically
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Image(painterResource(R.drawable.ic_netflix_short_logo), "Netflix", Modifier.size(32.dp))
+                Image(painterResource(R.drawable.ic_netflix_short_logo), "Nightflix", Modifier.size(32.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(
                     filter ?: "Home",
@@ -188,7 +195,7 @@ internal fun FeedTopBar(
                             Modifier.size(34.dp).graphicsLayer { val s = if (f) 1.08f else 1f; scaleX = s; scaleY = s }
                                 .clip(CircleShape).background(Color(0x36FFFFFF))
                                 .border(if (f) 2.dp else 0.9.dp, if (f) Color.White else Color(0x52FFFFFF), CircleShape)
-                                .onFocusChanged { f = it.isFocused }
+                                .onFocusChanged { f = it.isFocused || it.hasFocus }
                                 .onPreviewKeyEvent(::toPlay)
                                 .clickable { onFilter(null); onClearCategory() },
                             Alignment.Center
@@ -223,7 +230,7 @@ private fun TopIcon(onDown: (KeyEvent) -> Boolean, onClick: () -> Unit, content:
         Modifier.size(38.dp).graphicsLayer { val s = if (f) 1.08f else 1f; scaleX = s; scaleY = s }
             .clip(CircleShape).background(if (f) Color(0x36FFFFFF) else Color.Transparent)
             .border(if (f) 1.6.dp else 0.dp, if (f) Color.White else Color.Transparent, CircleShape)
-            .onFocusChanged { f = it.isFocused }
+            .onFocusChanged { f = it.isFocused || it.hasFocus }
             .onPreviewKeyEvent(onDown)
             .clickable(onClick = onClick),
         Alignment.Center
@@ -237,9 +244,9 @@ private fun TopChip(label: String, sel: Boolean, arrow: Boolean, onDown: (KeyEve
     Row(
         Modifier.height(34.dp).graphicsLayer { val s = if (f) 1.06f else 1f; scaleX = s; scaleY = s }
             .clip(shape)
-            .background(if (sel) Color.White else if (f) Color(0x45FFFFFF) else Color(0x28FFFFFF))
-            .border(if (f) 2.dp else 0.9.dp, if (f || sel) Color.White else Color(0x48FFFFFF), shape)
-            .onFocusChanged { f = it.isFocused }
+            .background(if (sel) Color.White else if (f) Color(0x45FFFFFF) else Color(0x33000000))
+            .border(if (f) 2.dp else 1.dp, if (f || sel) Color.White else Color(0x52FFFFFF), shape)
+            .onFocusChanged { f = it.isFocused || it.hasFocus }
             .onPreviewKeyEvent(onDown)
             .clickable(onClick = onClick)
             .padding(horizontal = 15.dp),
@@ -254,11 +261,12 @@ private fun TopChip(label: String, sel: Boolean, arrow: Boolean, onDown: (KeyEve
             maxLines = 1
         )
         if (arrow) {
+            Spacer(Modifier.width(3.dp))
             Icon(
                 Icons.Filled.KeyboardArrowDown,
                 null,
                 tint = if (sel) Color.Black else Color.White,
-                modifier = Modifier.size(16.dp).padding(start = 2.dp)
+                modifier = Modifier.size(16.dp)
             )
         }
     }
