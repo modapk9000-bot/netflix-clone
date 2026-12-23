@@ -1,6 +1,8 @@
 package com.netflixclone.screens.feed
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
@@ -9,7 +11,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -26,31 +27,31 @@ fun FeedHorizontalList(
     onItemClick: (Media) -> Unit,
 ) {
     val listState = rememberLazyListState()
-    Column(Modifier
-        .fillMaxWidth()
-        .padding(top = 24.dp)) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 18.dp)
+    ) {
         Text(
             text = title,
-            modifier = Modifier
-                .padding(bottom = 8.dp, start = 8.dp, end = 8.dp)
-                .alpha(0.8f),
+            modifier = Modifier.padding(bottom = 8.dp, start = 14.dp, end = 14.dp),
             color = Color.White,
-            fontSize = 20.sp,
+            fontSize = 18.sp,
             fontWeight = FontWeight.Bold
         )
-    }
-
-    LazyRow(
-        modifier = Modifier.padding(end = 4.dp),
-        state = listState
-    ) {
-        items(data, { it.getId() }) { media ->
-            val posterUrl = when (media) {
-                is Media.Movie -> media.getPosterUrl()
-                is Media.Tv -> media.getPosterUrl()
-                else -> null
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            state = listState
+        ) {
+            items(data, { it.getId() }) { media ->
+                val posterUrl = when (media) {
+                    is Media.Movie -> media.getPosterUrl()
+                    is Media.Tv -> media.getPosterUrl()
+                    else -> null
+                }
+                Poster(url = posterUrl, isLarge) { onItemClick(media) }
             }
-            Poster(url = posterUrl, isLarge) { onItemClick(media) }
         }
     }
 }
