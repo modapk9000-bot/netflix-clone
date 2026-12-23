@@ -21,7 +21,11 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
@@ -71,6 +75,11 @@ object ProfileStore {
         }
         profiles = loaded
         activeProfile = loaded.firstOrNull { it.id == p.getString("active_id", null) } ?: loaded.first()
+        preloadProfileAvatars(ctx, loaded)
+    }
+
+    fun preloadAvatars(ctx: Context) {
+        preloadProfileAvatars(ctx, profiles)
     }
 
     fun select(ctx: Context, profile: UserProfile) {
@@ -90,6 +99,7 @@ object ProfileStore {
             cIdx, isKids, resolvedIcon, avatarUrl, explicitIcon
         )
         val next = profiles + item; profiles = next; save(ctx, next); select(ctx, item)
+        preloadProfileAvatars(ctx, next)
     }
 
     fun updateProfile(
@@ -109,6 +119,7 @@ object ProfileStore {
         }
         profiles = next; save(ctx, next)
         if (activeProfile.id == id) next.firstOrNull { it.id == id }?.let { activeProfile = it }
+        preloadProfileAvatars(ctx, next)
     }
 
     fun deleteProfile(ctx: Context, id: String) {
@@ -179,10 +190,10 @@ fun WhoIsWatchingOverlay(
 ) {
     val cfg = LocalConfiguration.current; val d = LocalDensity.current
     val isTv = remember(act) { NightflixDevice.isTv(act) }
-    val avDp = if (isTv) 114.dp else 96.dp; val avPx = with(d) { avDp.toPx() }
-    val zoomScale = if (isTv) 1.32f else 1.62f
-    val zoomShiftUpDp = if (isTv) 28.dp else 36.dp
-    val spinnerOffsetDp = (avDp * zoomScale) / 2f - zoomShiftUpDp + 24.dp
+    val avDp = if (isTv) 114.dp else 102.dp; val avPx = with(d) { avDp.toPx() }
+    val zoomScale = if (isTv) 1.28f else 1.44f
+    val zoomShiftUpDp = if (isTv) 26.dp else 32.dp
+    val spinnerOffsetDp = (avDp * zoomScale) / 2f - zoomShiftUpDp + 26.dp
     val list = ProfileStore.profiles
 
     val focusRequesters = remember(list.size) { List(list.size) { FocusRequester() } }
@@ -195,8 +206,6 @@ fun WhoIsWatchingOverlay(
     var ovH by remember { mutableStateOf(with(d) { cfg.screenHeightDp.dp.toPx() }) }
     val posMap = remember { mutableStateMapOf<String, Offset>() }
 
-    val latestTarget by rememberUpdatedState(targetCenter)
-    val latestTargetSize by rememberUpdatedState(targetSizePx)
     val latestRootPos by rememberUpdatedState(rootPos)
     val latestW by rememberUpdatedState(ovW)
     val latestH by rememberUpdatedState(ovH)
@@ -206,19 +215,31 @@ fun WhoIsWatchingOverlay(
     var animReady by remember { mutableStateOf(false) }
     var stage by remember { mutableStateOf(0) }
 
+    val enterAlpha = remember { Animatable(0f) }
+    val enterScale = remember { Animatable(0.96f) }
+
+    LaunchedEffect(Unit) {
+        ProfileStore.preloadAvatars(act)
+        delay(60L)
+        coroutineScope {
+            launch { enterAlpha.animateTo(1f, tween(220, easing = FastOutSlowInEasing)) }
+            launch { enterScale.animateTo(1f, tween(240, easing = FastOutSlowInEasing)) }
+        }
+    }
+
     LaunchedEffect(list.size, initialIdx, picked) {
         if (picked == null && list.isNotEmpty() && initialIdx in focusRequesters.indices) {
-            delay(110L)
+            delay(130L)
             runCatching { focusRequesters[initialIdx].requestFocus() }
         }
     }
 
     val tx = remember { Animatable(0f) }; val ty = remember { Animatable(0f) }
     val sc = remember { Animatable(1f) }; val avAlpha = remember { Animatable(1f) }
-    val gridAlpha by animateFloatAsState(if (stage >= 1) 0f else 1f, tween(240, easing = FastOutSlowInEasing))
-    val gridScale by animateFloatAsState(if (stage >= 1) 0.92f else 1f, tween(260, easing = FastOutSlowInEasing))
-    val bgAlpha by animateFloatAsState(if (stage >= 3) 0f else 1f, tween(260, easing = FastOutSlowInEasing))
-    val spinAlpha by animateFloatAsState(if (stage == 2) 1f else 0f, tween(160))
+    val gridAlpha by animateFloatAsState(if (stage >= 1) 0f else 1f, tween(140, easing = FastOutSlowInEasing))
+    val gridScale by animateFloatAsState(if (stage >= 1) 0.90f else 1f, tween(160, easing = FastOutSlowInEasing))
+    val bgAlpha by animateFloatAsState(if (stage >= 3) 0f else 1f, tween(220, easing = FastOutSlowInEasing))
+    val spinAlpha by animateFloatAsState(if (stage == 2) 1f else 0f, tween(140))
     val spinDeg by rememberInfiniteTransition().animateFloat(0f, 360f, infiniteRepeatable(tween(720, easing = LinearEasing)))
 
     LaunchedEffect(picked) {
@@ -231,20 +252,20 @@ fun WhoIsWatchingOverlay(
         animReady = true; stage = 1
 
         val cx = (w0 - avPx) / 2f; val cy = (h0 - avPx) / 2f - with(d) { zoomShiftUpDp.toPx() }
-        val zoom = tween<Float>(300, easing = FastOutSlowInEasing)
-        coroutineScope { launch { tx.animateTo(cx, zoom) }; launch { ty.animateTo(cy, zoom) }; launch { sc.animateTo(zoomScale, zoom) } }
-        stage = 2; delay(340L); stage = 3
-
-        val w1 = latestW.coerceAtLeast(1f); val h1 = latestH.coerceAtLeast(1f); val rp1 = latestRootPos
-        val tc = latestTarget
-        val candidate = tc?.let { Offset(it.x - rp1.x, it.y - rp1.y) }
-        val dest = if (candidate != null && candidate.x in 0f..w1 && candidate.y in 0f..h1) candidate
-            else Offset(w1 - with(d) { if (isTv) 210.dp.toPx() else 68.dp.toPx() }, h1 - with(d) { 52.dp.toPx() })
-        val fSz = if (latestTargetSize > 4f) latestTargetSize else with(d) { 22.dp.toPx() }
-        val fly = tween<Float>(300, easing = FastOutSlowInEasing)
+        val zoom = tween<Float>(220, easing = FastOutSlowInEasing)
         coroutineScope {
-            launch { tx.animateTo(dest.x - avPx / 2f, fly) }; launch { ty.animateTo(dest.y - avPx / 2f, fly) }
-            launch { sc.animateTo((fSz / avPx).coerceIn(0.15f, 0.5f), fly) }; launch { delay(220L); avAlpha.animateTo(0f, tween(80)) }
+            launch { tx.animateTo(cx, zoom) }
+            launch { ty.animateTo(cy, zoom) }
+            launch { sc.animateTo(zoomScale, zoom) }
+        }
+        stage = 2
+        delay(240L)
+        stage = 3
+
+        val exitSpec = tween<Float>(220, easing = FastOutSlowInEasing)
+        coroutineScope {
+            launch { sc.animateTo(zoomScale * 0.86f, exitSpec) }
+            launch { avAlpha.animateTo(0f, exitSpec) }
         }
         latestOnSelected()
     }
@@ -253,17 +274,34 @@ fun WhoIsWatchingOverlay(
         rootPos = c.positionInWindow(); if (c.size.width > 0) ovW = c.size.width.toFloat(); if (c.size.height > 0) ovH = c.size.height.toFloat()
     }) {
         if (gridAlpha > 0.01f) {
-            Column(Modifier.fillMaxSize().graphicsLayer { alpha = gridAlpha; scaleX = gridScale; scaleY = gridScale }.statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.fillMaxWidth().height(if (isTv) 76.dp else 56.dp), Alignment.Center) {
+            Column(
+                Modifier.fillMaxSize()
+                    .graphicsLayer {
+                        alpha = enterAlpha.value * gridAlpha
+                        val s = enterScale.value * gridScale
+                        scaleX = s; scaleY = s
+                    }
+                    .statusBarsPadding().navigationBarsPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(Modifier.fillMaxWidth().height(if (isTv) 76.dp else 62.dp).padding(horizontal = 16.dp), Alignment.Center) {
                     Text("Who's Watching?", color = Color.White, fontSize = if (isTv) 26.sp else 21.sp, fontWeight = FontWeight.Bold)
+                    if (!isTv && onManage != null) {
+                        Box(
+                            Modifier.align(Alignment.CenterEnd).size(38.dp).clip(CircleShape).clickable { onManage() },
+                            Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.Edit, "Manage Profiles", tint = Color(0xFFD0D0DC), modifier = Modifier.size(20.dp))
+                        }
+                    }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         LazyVerticalGrid(
                             GridCells.Fixed(if (isTv) list.size.coerceIn(1, 5) else 2),
-                            Modifier.widthIn(max = if (isTv) 760.dp else 284.dp),
-                            horizontalArrangement = Arrangement.spacedBy(if (isTv) 28.dp else 24.dp),
-                            verticalArrangement = Arrangement.spacedBy(24.dp),
+                            Modifier.widthIn(max = if (isTv) 760.dp else 300.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (isTv) 28.dp else 26.dp),
+                            verticalArrangement = Arrangement.spacedBy(26.dp),
                             contentPadding = PaddingValues(14.dp)
                         ) {
                             itemsIndexed(list, key = { _, it -> it.id }) { idx, prof ->
@@ -291,7 +329,7 @@ fun WhoIsWatchingOverlay(
                                             .clip(RoundedCornerShape(10.dp))
                                             .border(if (f) 3.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
                                     ) {
-                                        ProfileAvatarBox(prof, avDp, bordered = f)
+                                        ProfileAvatarBox(prof, avDp, bordered = f, radiusDp = 10.dp)
                                         if (prof.isKids && prof.avatarUrl != null) {
                                             Text("KIDS", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Black, modifier = Modifier.align(Alignment.TopStart).padding(5.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xD9E50914)).padding(horizontal = 5.dp, vertical = 1.dp))
                                         }
@@ -299,7 +337,7 @@ fun WhoIsWatchingOverlay(
                                     Spacer(Modifier.height(10.dp))
                                     Text(
                                         prof.name,
-                                        color = if (f) Color.White else Color(0xFFB4B4C2),
+                                        color = if (f) Color.White else Color(0xFFD6D6E2),
                                         fontSize = if (isTv) 16.sp else 15.sp,
                                         fontWeight = if (f) FontWeight.ExtraBold else FontWeight.Medium,
                                         maxLines = 1,
@@ -333,8 +371,12 @@ fun WhoIsWatchingOverlay(
             }
         }
         if (animReady) picked?.let { prof ->
-            Box(Modifier.graphicsLayer { translationX = tx.value; translationY = ty.value; scaleX = sc.value; scaleY = sc.value; alpha = avAlpha.value; transformOrigin = TransformOrigin.Center }) { ProfileAvatarBox(prof, avDp, radiusDp = 8.dp) }
-            if (spinAlpha > 0.01f) Canvas(Modifier.align(Alignment.Center).offset(y = spinnerOffsetDp).size(42.dp).graphicsLayer { alpha = spinAlpha; rotationZ = spinDeg }) { drawArc(Color(0xFFE50914), 0f, 250f, false, style = Stroke(4.dp.toPx(), cap = StrokeCap.Round)) }
+            Box(Modifier.graphicsLayer { translationX = tx.value; translationY = ty.value; scaleX = sc.value; scaleY = sc.value; alpha = avAlpha.value; transformOrigin = TransformOrigin.Center }) {
+                ProfileAvatarBox(prof, avDp, radiusDp = 10.dp)
+            }
+            if (spinAlpha > 0.01f) Canvas(Modifier.align(Alignment.Center).offset(y = spinnerOffsetDp).size(40.dp).graphicsLayer { alpha = spinAlpha; rotationZ = spinDeg }) {
+                drawArc(Color(0xFFE50914), 0f, 250f, false, style = Stroke(3.8.dp.toPx(), cap = StrokeCap.Round))
+            }
         }
     }
 }
@@ -399,8 +441,8 @@ fun ManageProfilesOverlay(act: FragmentActivity, onClose: () -> Unit) {
                                 .border(if (f) 3.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(10.dp)),
                             Alignment.Center
                         ) {
-                            ProfileAvatarBox(prof, avDp, bordered = f)
-                            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(Color(0x78000000)), Alignment.Center) {
+                            ProfileAvatarBox(prof, avDp, bordered = f, radiusDp = 10.dp)
+                            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)).background(Color(0x78000000)), Alignment.Center) {
                                 Icon(Icons.Filled.Edit, "Edit ${prof.name}", tint = Color.White, modifier = Modifier.size(28.dp))
                             }
                         }
