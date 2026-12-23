@@ -1,7 +1,6 @@
 package com.netflixclone.screens.feed
 
 import android.content.Intent
-import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
@@ -20,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -36,6 +34,7 @@ import com.netflixclone.data.FeedViewModel
 import com.netflixclone.data_models.Media
 import com.netflixclone.plugins.*
 import com.netflixclone.screens.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 object Tab {
@@ -60,11 +59,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     val isLoading = feedViewModel.isLoadingPluginFeed.value
     val errorMsg = feedViewModel.pluginErrorMessage.value
     val hasFetched = feedViewModel.hasCompletedFirstFetch.value
-    val cfg = LocalConfiguration.current
-    val isTv = remember(cfg) {
-        (cfg.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION ||
-            cfg.screenWidthDp > cfg.screenHeightDp
-    }
+    val isTv = rememberIsTv()
 
     val act = LocalContext.current as FragmentActivity
     val lifecycle = LocalLifecycleOwner.current
@@ -227,6 +222,14 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     val listState = rememberLazyListState()
     LaunchedEffect(selProv, filter) { listState.scrollToItem(0) }
     val playFocus = remember { FocusRequester() }
+    val activeOverlay = TabSignals.activeOverlay
+    val focusTick = TabSignals.focusHomeTick
+    LaunchedEffect(isTv, hero, activeOverlay, focusTick, TabSignals.activeTab) {
+        if (isTv && activeOverlay == null && TabSignals.activeTab == 0 && hero != null) {
+            delay(100L)
+            runCatching { playFocus.requestFocus() }
+        }
+    }
     val padX = if (isTv) 24.dp else 0.dp
     val pullState = rememberPullRefreshState(refreshing = pullRefreshing, onRefresh = {
         pullRefreshing = true; PluginRepository.clearCrashState(act); refreshLib(); loadProv(selProv, force = true)
@@ -261,7 +264,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                     onSwitch = ::openSourcePicker
                 )
             }
-            else -> LazyColumn(state = listState, contentPadding = PaddingValues(start = padX, end = padX, bottom = 112.dp)) {
+            else -> LazyColumn(state = listState, contentPadding = PaddingValues(start = padX, end = padX, bottom = 96.dp)) {
                 if (hero != null) item(key = "${selProv ?: "d"}_${filter ?: "a"}_h", contentType = 1) {
                     FeedHeader(hero.data, playFocus, playHero, openMedia, refreshLib) { ambient = it }
                 }
@@ -328,3 +331,4 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
         }
     }
 }
+
