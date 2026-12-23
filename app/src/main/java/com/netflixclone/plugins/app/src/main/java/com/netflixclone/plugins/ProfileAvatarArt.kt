@@ -24,15 +24,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
-import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import kotlin.math.roundToInt
 
 internal data class ClassicAvatarPreset(
     val id: Int,
@@ -62,12 +63,9 @@ internal val CLASSIC_PRESETS = listOf(
 )
 
 internal fun resolveClassicPreset(profile: UserProfile): ClassicAvatarPreset {
-    val idx = when {
-        profile.isKids && !profile.explicitIcon && profile.avatarUrl == null -> 8
-        profile.iconId in CLASSIC_PRESETS.indices -> profile.iconId
-        profile.isKids -> 8
-        else -> profile.colorIdx.coerceIn(0, 7)
-    }
+    val idx = if (profile.iconId in CLASSIC_PRESETS.indices) profile.iconId
+    else if (profile.isKids) 8
+    else profile.colorIdx.coerceIn(0, 7)
     return CLASSIC_PRESETS[idx]
 }
 
@@ -96,27 +94,49 @@ internal fun RenderClassicAvatar(preset: ClassicAvatarPreset, sizeDp: Dp, border
     }
 }
 
+internal fun preloadProfileAvatars(ctx: Context, list: List<UserProfile>) {
+    val app = ctx.applicationContext ?: ctx
+    val loader = app.imageLoader
+    list.forEach { prof ->
+        val url = prof.avatarUrl?.trim()?.takeIf { it.startsWith("http", true) } ?: return@forEach
+        runCatching {
+            val req = ImageRequest.Builder(app)
+                .data(url)
+                .size(256, 256)
+                .precision(Precision.INEXACT)
+                .allowRgb565(false)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .build()
+            loader.enqueue(req)
+        }
+    }
+}
+
 @Composable
 internal fun RenderProfileAvatar(profile: UserProfile, sizeDp: Dp, bordered: Boolean = false, radiusDp: Dp? = null) {
     val classic = resolveClassicPreset(profile)
-    val rad = radiusDp ?: if (sizeDp > 40.dp) 8.dp else if (sizeDp > 26.dp) 6.dp else 5.dp
+    val rad = radiusDp ?: if (sizeDp > 40.dp) 10.dp else if (sizeDp > 26.dp) 6.dp else 5.dp
     val url = profile.avatarUrl?.trim()?.takeIf { it.startsWith("http", true) }
     if (url == null) {
         RenderClassicAvatar(classic, sizeDp, bordered, rad)
     } else {
         Box(
             Modifier.size(sizeDp).clip(RoundedCornerShape(rad))
-                .background(Brush.linearGradient(listOf(classic.top, classic.bot)))
+                .background(Color(0xFF1A1A22))
                 .border(if (bordered) 2.dp else 0.dp, if (bordered) Color.White else Color.Transparent, RoundedCornerShape(rad)),
             Alignment.Center
         ) {
             val ctx = LocalContext.current
             val den = LocalDensity.current
-            val px = remember(url, sizeDp, den) { with(den) { sizeDp.toPx() }.roundToInt().coerceIn(64, 512) }
+            val px = remember(url, sizeDp, den) {
+                val raw = with(den) { sizeDp.toPx() }.roundToInt()
+                if (raw > 120) 256 else raw.coerceIn(64, 256)
+            }
             val req = remember(url, px) {
                 ImageRequest.Builder(ctx).data(url).size(px, px).precision(Precision.INEXACT)
                     .allowRgb565(false).memoryCachePolicy(CachePolicy.ENABLED).diskCachePolicy(CachePolicy.ENABLED)
-                    .crossfade(100).build()
+                    .crossfade(false).build()
             }
             AsyncImage(
                 model = req,
@@ -279,3 +299,4 @@ internal object NetflixIconCatalog {
         }
     }
 }
+
