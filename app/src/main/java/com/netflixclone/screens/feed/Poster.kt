@@ -19,44 +19,42 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.netflixclone.R
 import com.netflixclone.plugins.rememberSizedImageReq
 
 @Composable
 fun Poster(url: String?, isLarge: Boolean = false, onClick: () -> Unit) {
     var isFocused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(4.dp)
+    val shape = RoundedCornerShape(6.dp)
 
     Box(
         Modifier
-            .padding(start = 8.dp, top = 4.dp, bottom = 4.dp)
+            .padding(vertical = 4.dp)
             .graphicsLayer {
-                val scale = if (isFocused) 1.05f else 1f
+                val scale = if (isFocused) 1.06f else 1f
                 scaleX = scale
                 scaleY = scale
             }
     ) {
-        val wDp = if (isLarge) 175.dp else 110.dp
-        val hDp = if (isLarge) 265.dp else 166.dp
+        val wDp = if (isLarge) 168.dp else 112.dp
+        val hDp = if (isLarge) 252.dp else 168.dp
         val req = rememberSizedImageReq(url, wDp, hDp)
         AsyncImage(
             model = req,
             contentDescription = null,
             modifier = Modifier
                 .width(wDp)
-                .aspectRatio(0.66f)
+                .aspectRatio(0.67f)
                 .clip(shape)
-                .background(colorResource(R.color.dark_gray))
+                .background(Color(0xFF16161E))
                 .border(
-                    width = if (isFocused) 2.5.dp else 0.dp,
-                    color = if (isFocused) Color.White else Color.Transparent,
+                    width = if (isFocused) 2.5.dp else 0.7.dp,
+                    color = if (isFocused) Color.White else Color(0x1EFFFFFF),
                     shape = shape,
                 )
-                .onFocusChanged { isFocused = it.isFocused }
+                .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
                 .clickable(
                     interactionSource = interactionSource,
                     indication = rememberRipple(),
@@ -68,24 +66,18 @@ fun Poster(url: String?, isLarge: Boolean = false, onClick: () -> Unit) {
         if (isLarge) {
             Column(
                 Modifier
-                    .width(175.dp)
-                    .aspectRatio(0.66f)
+                    .width(wDp)
+                    .aspectRatio(0.67f)
             ) {
+                Box(Modifier.fillMaxWidth().weight(0.76f))
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .weight(0.8f)
-                )
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(0.2f)
+                        .weight(0.24f)
+                        .clip(RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp))
                         .background(
                             brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 1f)
-                                )
+                                colors = listOf(Color.Transparent, Color(0xD8000000))
                             )
                         )
                 )
