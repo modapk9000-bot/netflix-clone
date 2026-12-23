@@ -1,7 +1,6 @@
 package com.netflixclone.screens.feed
 
 import android.content.Context
-import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
@@ -44,6 +43,7 @@ import com.netflixclone.data_models.Media
 import com.netflixclone.extensions.getPosterUrl
 import com.netflixclone.helpers.getGenresText
 import com.netflixclone.plugins.*
+import com.netflixclone.screens.rememberIsTv
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -59,7 +59,7 @@ fun FeedHeader(
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
     val cfg = LocalConfiguration.current
-    val isTv = remember(cfg) { (cfg.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION || cfg.screenWidthDp > cfg.screenHeightDp }
+    val isTv = rememberIsTv()
     val density = LocalDensity.current
     val statusTop = remember(density) { val id = context.resources.getIdentifier("status_bar_height", "dimen", "android"); with(density) { if (id > 0) context.resources.getDimensionPixelSize(id).toDp() else 28.dp } }
 
@@ -93,7 +93,7 @@ fun FeedHeader(
     val basePoster = when (data) { is Media.Movie -> data.getPosterUrl(ImageSize.ORIGINAL); is Media.Tv -> data.getPosterUrl(ImageSize.ORIGINAL); else -> null }
     val heroImage = if (isTv) quick?.backdropUrl ?: PluginRepository.toBackdropUrl(basePoster) else quick?.posterUrl ?: basePoster
     val heroW = if (isTv) 640.dp else cfg.screenWidthDp.dp
-    val heroH = if (isTv) 320.dp else (cfg.screenWidthDp / 0.71f).dp
+    val heroH = if (isTv) 320.dp else (cfg.screenWidthDp / 0.78f).coerceAtMost(430f).dp
     val imgReq = rememberSizedImageReq(heroImage, heroW, heroH, allowRgb565 = true, crossfadeMs = 180)
 
     var rawAmbient by remember { mutableStateOf(Color(0xFF28283B)) }
@@ -110,7 +110,7 @@ fun FeedHeader(
     }
 
     fun toggleList() {
-        inMyList = WatchHistoryStore.toggleMyList(context, SavedMediaEntry(mediaId, title.ifBlank { baseTitle.ifBlank { "Netflix" } }, cached?.url.orEmpty(), cached?.apiName.orEmpty(), quick?.posterUrl ?: cached?.posterUrl ?: basePoster, isSeries))
+        inMyList = WatchHistoryStore.toggleMyList(context, SavedMediaEntry(mediaId, title.ifBlank { baseTitle.ifBlank { "Nightflix" } }, cached?.url.orEmpty(), cached?.apiName.orEmpty(), quick?.posterUrl ?: cached?.posterUrl ?: basePoster, isSeries))
         onMyListChanged()
     }
 
@@ -130,13 +130,13 @@ fun FeedHeader(
                 if (metaLine.isNotBlank()) { Spacer(Modifier.height(6.dp)); Text(metaLine, color = Color(0xFFDCE0EC), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(Modifier.height(40.dp).graphicsLayer { val s = if (playF) 1.06f else 1f; scaleX = s; scaleY = s }.clip(RoundedCornerShape(6.dp)).background(Color.White).border(if (playF) 2.5.dp else 0.dp, if (playF) colorResource(R.color.red) else Color.Transparent, RoundedCornerShape(6.dp)).focusRequester(playFocusRequester).onFocusChanged { playF = it.isFocused }.clickable { onPlayClick(data) }.padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.height(40.dp).graphicsLayer { val s = if (playF) 1.06f else 1f; scaleX = s; scaleY = s }.clip(RoundedCornerShape(6.dp)).background(Color.White).border(if (playF) 2.5.dp else 0.dp, if (playF) colorResource(R.color.red) else Color.Transparent, RoundedCornerShape(6.dp)).focusRequester(playFocusRequester).onFocusChanged { playF = it.isFocused || it.hasFocus }.clickable { onPlayClick(data) }.padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                         Image(painterResource(R.drawable.ic_play), null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Color.Black)); Spacer(Modifier.width(6.dp)); Text("Play", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     }
-                    Row(Modifier.height(40.dp).graphicsLayer { val s = if (listF) 1.06f else 1f; scaleX = s; scaleY = s }.clip(RoundedCornerShape(6.dp)).background(Color(0x45FFFFFF)).border(if (listF) 2.dp else 0.dp, if (listF) Color.White else Color.Transparent, RoundedCornerShape(6.dp)).onFocusChanged { listF = it.isFocused }.clickable { toggleList() }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.height(40.dp).graphicsLayer { val s = if (listF) 1.06f else 1f; scaleX = s; scaleY = s }.clip(RoundedCornerShape(6.dp)).background(Color(0x45FFFFFF)).border(if (listF) 2.dp else 0.dp, if (listF) Color.White else Color.Transparent, RoundedCornerShape(6.dp)).onFocusChanged { listF = it.isFocused || it.hasFocus }.clickable { toggleList() }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(if (inMyList) Icons.Filled.Check else Icons.Filled.Add, null, tint = Color.White, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text("My List", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    Row(Modifier.height(40.dp).graphicsLayer { val s = if (infoF) 1.06f else 1f; scaleX = s; scaleY = s }.clip(RoundedCornerShape(6.dp)).background(Color(0x45FFFFFF)).border(if (infoF) 2.dp else 0.dp, if (infoF) Color.White else Color.Transparent, RoundedCornerShape(6.dp)).onFocusChanged { infoF = it.isFocused }.clickable { onInfoClick(data) }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.height(40.dp).graphicsLayer { val s = if (infoF) 1.06f else 1f; scaleX = s; scaleY = s }.clip(RoundedCornerShape(6.dp)).background(Color(0x45FFFFFF)).border(if (infoF) 2.dp else 0.dp, if (infoF) Color.White else Color.Transparent, RoundedCornerShape(6.dp)).onFocusChanged { infoF = it.isFocused || it.hasFocus }.clickable { onInfoClick(data) }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Image(painterResource(R.drawable.ic_info), null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(Color.White)); Spacer(Modifier.width(5.dp)); Text("Info", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
@@ -145,25 +145,35 @@ fun FeedHeader(
         return
     }
 
-    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(ambient, ambientMid, Color.Black))).padding(top = statusTop + 104.dp, start = 20.dp, end = 20.dp, bottom = 18.dp)) {
+    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(ambient, ambientMid, Color.Black))).padding(top = statusTop + 98.dp, start = 18.dp, end = 18.dp, bottom = 12.dp)) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(0.71f).shadow(18.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
-                .border(0.8.dp, Brush.verticalGradient(listOf(Color(0x38FFFFFF), Color(0x12FFFFFF))), RoundedCornerShape(16.dp))
-                .background(Color(0xFF141418)).clickable { onInfoClick(data) }
+            Modifier.fillMaxWidth().heightIn(max = 430.dp).aspectRatio(0.78f).shadow(22.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
+                .border(0.9.dp, Brush.verticalGradient(listOf(Color(0x3DFFFFFF), Color(0x14FFFFFF))), RoundedCornerShape(16.dp))
+                .background(Color(0xFF121217)).clickable { onInfoClick(data) }
         ) {
-            AsyncImage(imgReq, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            Image(painterResource(R.drawable.ic_netflix_short_logo), null, Modifier.align(Alignment.TopStart).padding(12.dp).size(22.dp))
-            Box(Modifier.fillMaxWidth().fillMaxHeight(0.64f).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x6608080C), Color(0xD908080C), Color(0xFA08080C), Color(0xFF08080C)))))
-            Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (title.isNotBlank()) Text(title, style = TextStyle(color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black, letterSpacing = 0.4.sp, textAlign = TextAlign.Center, shadow = Shadow(Color.Black, Offset(0f, 3f), 10f)), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (metaLine.isNotBlank()) { Spacer(Modifier.height(6.dp)); Text(metaLine, color = Color(0xFFE6E8F0), fontSize = 12.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                Spacer(Modifier.height(14.dp))
+            AsyncImage(imgReq, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+            Box(Modifier.fillMaxWidth().fillMaxHeight(0.62f).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x4D08080C), Color(0xBD08080C), Color(0xEE08080C), Color(0xFA08080C)))))
+            Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(horizontal = 14.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                    Image(painterResource(R.drawable.ic_netflix_short_logo), null, Modifier.size(14.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(if (isSeries) "SERIES" else "FILM", color = Color(0xFFE0E0EC), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.6.sp)
+                }
+                if (title.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(title, style = TextStyle(color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Black, letterSpacing = 0.2.sp, textAlign = TextAlign.Center, shadow = Shadow(Color.Black, Offset(0f, 3f), 10f)), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                if (metaLine.isNotBlank()) {
+                    Spacer(Modifier.height(5.dp))
+                    Text(metaLine, color = Color(0xFFD6D8E4), fontSize = 12.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.height(13.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).height(43.dp).clip(RoundedCornerShape(6.dp)).background(Color.White).focusRequester(playFocusRequester).clickable { onPlayClick(data) }, Arrangement.Center, Alignment.CenterVertically) {
-                        Image(painterResource(R.drawable.ic_play), null, Modifier.size(21.dp), colorFilter = ColorFilter.tint(Color.Black)); Spacer(Modifier.width(6.dp)); Text("Play", color = Color.Black, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    Row(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(7.dp)).background(Color.White).focusRequester(playFocusRequester).clickable { onPlayClick(data) }, Arrangement.Center, Alignment.CenterVertically) {
+                        Image(painterResource(R.drawable.ic_play), null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Color.Black)); Spacer(Modifier.width(6.dp)); Text("Play", color = Color.Black, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                     }
-                    Row(Modifier.weight(1f).height(43.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x3DFFFFFF)).clickable { toggleList() }, Arrangement.Center, Alignment.CenterVertically) {
-                        Icon(if (inMyList) Icons.Filled.Check else Icons.Filled.Add, null, tint = Color.White, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("My List", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(7.dp)).background(Color(0xCC24242E)).border(0.9.dp, Color(0x38FFFFFF), RoundedCornerShape(7.dp)).clickable { toggleList() }, Arrangement.Center, Alignment.CenterVertically) {
+                        Icon(if (inMyList) Icons.Filled.Check else Icons.Filled.Add, null, tint = Color.White, modifier = Modifier.size(19.dp)); Spacer(Modifier.width(6.dp)); Text("My List", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -189,7 +199,7 @@ private suspend fun extractAmbientColor(ctx: Context, url: String?): Color? = wi
         }
         if (wS == 0L) return@withContext null
         val avg = android.graphics.Color.rgb((rS / wS).toInt(), (gS / wS).toInt(), (bS / wS).toInt())
-        android.graphics.Color.colorToHSV(avg, hsv); hsv[1] = hsv[1].coerceIn(0.28f, 0.60f); hsv[2] = 0.34f
+        android.graphics.Color.colorToHSV(avg, hsv); hsv[1] = hsv[1].coerceIn(0.26f, 0.58f); hsv[2] = 0.21f
         Color(android.graphics.Color.HSVToColor(hsv))
     }.getOrNull()
 }
