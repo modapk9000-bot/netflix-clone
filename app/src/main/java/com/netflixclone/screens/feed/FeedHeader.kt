@@ -205,14 +205,31 @@ fun FeedHeader(
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter
             )
+            // Subtle top-left corner scrim so the red N mark stays crisp on light posters
             Box(
-                Modifier.fillMaxWidth().fillMaxHeight(0.64f).align(Alignment.BottomCenter)
+                Modifier.align(Alignment.TopStart).size(84.dp)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(Color(0x66000000), Color.Transparent),
+                            center = Offset(0f, 0f),
+                            radius = 190f
+                        )
+                    )
+            )
+            Image(
+                painter = painterResource(R.drawable.ic_netflix_short_logo),
+                contentDescription = null,
+                modifier = Modifier.align(Alignment.TopStart).padding(14.dp).size(22.dp)
+            )
+            // Smooth velvet bottom scrim so title, genres & buttons stay crisp on any poster
+            Box(
+                Modifier.fillMaxWidth().fillMaxHeight(0.56f).align(Alignment.BottomCenter)
                     .background(
                         Brush.verticalGradient(
                             0.0f to Color.Transparent,
-                            0.28f to Color(0x3808080D),
-                            0.58f to Color(0xA808080D),
-                            0.82f to Color(0xE809090E),
+                            0.28f to Color(0x4D08080C),
+                            0.58f to Color(0xBD08080C),
+                            0.84f to Color(0xEE09090E),
                             1.0f to Color(0xFA0A0A0F)
                         )
                     )
@@ -222,39 +239,27 @@ fun FeedHeader(
                     .padding(horizontal = 16.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                    Image(painterResource(R.drawable.ic_netflix_short_logo), null, Modifier.size(14.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        if (isSeries) "SERIES" else "FILM",
-                        color = Color(0xDCE4E4F0),
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 3.sp
-                    )
-                }
                 if (title.isNotBlank()) {
-                    Spacer(Modifier.height(5.dp))
                     Text(
                         title,
                         style = TextStyle(
                             color = Color.White,
-                            fontSize = 26.sp,
-                            lineHeight = 29.sp,
+                            fontSize = 28.sp,
+                            lineHeight = 31.sp,
                             fontWeight = FontWeight.Black,
-                            letterSpacing = 0.3.sp,
+                            letterSpacing = 0.6.sp,
                             textAlign = TextAlign.Center,
-                            shadow = Shadow(Color(0xCC000000), Offset(0f, 3f), 12f)
+                            shadow = Shadow(Color(0xD8000000), Offset(0f, 3f), 14f)
                         ),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 if (metaLine.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(7.dp))
                     Text(
                         metaLine,
-                        color = Color(0xDCE6E8F2),
+                        color = Color(0xEBE6E8F2),
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center,
