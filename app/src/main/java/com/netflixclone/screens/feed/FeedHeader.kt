@@ -5,8 +5,14 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
@@ -61,7 +67,10 @@ fun FeedHeader(
     val cfg = LocalConfiguration.current
     val isTv = rememberIsTv()
     val density = LocalDensity.current
-    val statusTop = remember(density) { val id = context.resources.getIdentifier("status_bar_height", "dimen", "android"); with(density) { if (id > 0) context.resources.getDimensionPixelSize(id).toDp() else 28.dp } }
+    val statusTop = remember(density) {
+        val id = context.resources.getIdentifier("status_bar_height", "dimen", "android")
+        with(density) { if (id > 0) context.resources.getDimensionPixelSize(id).toDp() else 28.dp }
+    }
 
     val mediaId = when (data) { is Media.Movie -> data.id; is Media.Tv -> data.id; is Media.Person -> data.id }
     val isPlugin = remember(mediaId) { mediaId != 0 && PluginRepository.isPluginMedia(mediaId) }
@@ -93,18 +102,19 @@ fun FeedHeader(
     val basePoster = when (data) { is Media.Movie -> data.getPosterUrl(ImageSize.ORIGINAL); is Media.Tv -> data.getPosterUrl(ImageSize.ORIGINAL); else -> null }
     val heroImage = if (isTv) quick?.backdropUrl ?: PluginRepository.toBackdropUrl(basePoster) else quick?.posterUrl ?: basePoster
     val heroW = if (isTv) 640.dp else cfg.screenWidthDp.dp
-    val heroH = if (isTv) 320.dp else (cfg.screenWidthDp / 0.78f).coerceAtMost(430f).dp
-    val imgReq = rememberSizedImageReq(heroImage, heroW, heroH, allowRgb565 = true, crossfadeMs = 180)
+    val heroH = if (isTv) 320.dp else (cfg.screenWidthDp / 0.74f).coerceAtMost(468f).dp
+    val imgReq = rememberSizedImageReq(heroImage, heroW, heroH, allowRgb565 = true, crossfadeMs = 260)
 
-    var rawAmbient by remember { mutableStateOf(Color(0xFF28283B)) }
+    var rawAmbient by remember { mutableStateOf(Color(0xFF1F2233)) }
     LaunchedEffect(heroImage) { extractAmbientColor(context, heroImage)?.let { rawAmbient = it; onAmbientColor(it) } }
-    val ambient by animateColorAsState(rawAmbient, tween(600))
-    val ambientMid = remember(ambient) { Color(ambient.red * 0.5f, ambient.green * 0.5f, ambient.blue * 0.5f, 1f) }
+    val ambient by animateColorAsState(rawAmbient, tween(650, easing = FastOutSlowInEasing))
+    val ambientMid = remember(ambient) { Color(ambient.red * 0.52f, ambient.green * 0.52f, ambient.blue * 0.52f, 1f) }
+    val ambientLow = remember(ambient) { Color(ambient.red * 0.18f, ambient.green * 0.18f, ambient.blue * 0.18f, 1f) }
 
     val baseGenres = when (data) { is Media.Movie -> getGenresText(data.genreIds).orEmpty(); is Media.Tv -> getGenresText(data.genreIds).orEmpty(); else -> "" }
     val metaLine = remember(quick, cached, baseGenres) {
         val rawTags = quick?.tags.orEmpty().map { it.trim() }.filter { it.isNotBlank() }
-        val shortTags = rawTags.filter { it.length <= 20 }.ifEmpty { rawTags }.take(2)
+        val shortTags = rawTags.filter { it.length <= 22 }.ifEmpty { rawTags }.take(3)
         if (shortTags.isNotEmpty()) shortTags.joinToString("  •  ")
         else buildList { (quick?.year ?: cached?.year)?.let { add("$it") }; quick?.ratingText?.let { add("★ $it") }; if (baseGenres.isNotBlank()) add(baseGenres) }.joinToString("  •  ")
     }
@@ -124,7 +134,7 @@ fun FeedHeader(
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(0.68f).padding(start = 28.dp, bottom = 22.dp, end = 24.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Image(painterResource(R.drawable.ic_netflix_short_logo), null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(5.dp)); Text(if (isSeries) "SERIES" else "FILM", color = Color(0xFFE6E6EA), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.5.sp)
+                    Spacer(Modifier.width(5.dp)); Text(if (isSeries) "SERIES" else "FILM", color = Color(0xFFE6E6EA), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.8.sp)
                 }
                 if (title.isNotBlank()) { Spacer(Modifier.height(6.dp)); Text(title, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 if (metaLine.isNotBlank()) { Spacer(Modifier.height(6.dp)); Text(metaLine, color = Color(0xFFDCE0EC), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -145,35 +155,145 @@ fun FeedHeader(
         return
     }
 
-    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(ambient, ambientMid, Color.Black))).padding(top = statusTop + 98.dp, start = 18.dp, end = 18.dp, bottom = 12.dp)) {
+    val playInteraction = remember { MutableInteractionSource() }
+    val playPressed by playInteraction.collectIsPressedAsState()
+    val playScale by animateFloatAsState(if (playPressed) 0.96f else 1f, spring(stiffness = Spring.StiffnessMediumLow))
+
+    val listInteraction = remember { MutableInteractionSource() }
+    val listPressed by listInteraction.collectIsPressedAsState()
+    val listScale by animateFloatAsState(if (listPressed) 0.96f else 1f, spring(stiffness = Spring.StiffnessMediumLow))
+    val listBg by animateColorAsState(
+        targetValue = when {
+            listPressed -> Color(0x4AFFFFFF)
+            inMyList -> Color(0x3DFFFFFF)
+            else -> Color(0x30FFFFFF)
+        },
+        animationSpec = tween(180)
+    )
+
+    val cardShape = RoundedCornerShape(16.dp)
+    Box(
+        Modifier.fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0.0f to ambient,
+                    0.42f to ambientMid,
+                    0.82f to ambientLow,
+                    1.0f to Color.Black
+                )
+            )
+            .padding(top = statusTop + 106.dp, start = 18.dp, end = 18.dp, bottom = 10.dp)
+    ) {
         Box(
-            Modifier.fillMaxWidth().heightIn(max = 430.dp).aspectRatio(0.78f).shadow(22.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
-                .border(0.9.dp, Brush.verticalGradient(listOf(Color(0x3DFFFFFF), Color(0x14FFFFFF))), RoundedCornerShape(16.dp))
-                .background(Color(0xFF121217)).clickable { onInfoClick(data) }
+            Modifier.fillMaxWidth()
+                .heightIn(max = 468.dp)
+                .aspectRatio(0.74f)
+                .shadow(26.dp, cardShape, ambientColor = Color.Black, spotColor = Color.Black)
+                .clip(cardShape)
+                .background(Color(0xFF14141B))
+                .border(
+                    0.65.dp,
+                    Brush.verticalGradient(listOf(Color(0x30FFFFFF), Color(0x0DFFFFFF), Color(0x08FFFFFF))),
+                    cardShape
+                )
+                .clickable { onInfoClick(data) }
         ) {
-            AsyncImage(imgReq, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
-            Box(Modifier.fillMaxWidth().fillMaxHeight(0.62f).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x4D08080C), Color(0xBD08080C), Color(0xEE08080C), Color(0xFA08080C)))))
-            Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(horizontal = 14.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            AsyncImage(
+                model = imgReq,
+                contentDescription = title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter
+            )
+            Box(
+                Modifier.fillMaxWidth().fillMaxHeight(0.64f).align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.28f to Color(0x3808080D),
+                            0.58f to Color(0xA808080D),
+                            0.82f to Color(0xE809090E),
+                            1.0f to Color(0xFA0A0A0F)
+                        )
+                    )
+            )
+            Column(
+                Modifier.fillMaxWidth().align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                     Image(painterResource(R.drawable.ic_netflix_short_logo), null, Modifier.size(14.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text(if (isSeries) "SERIES" else "FILM", color = Color(0xFFE0E0EC), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.6.sp)
+                    Text(
+                        if (isSeries) "SERIES" else "FILM",
+                        color = Color(0xDCE4E4F0),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 3.sp
+                    )
                 }
                 if (title.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(title, style = TextStyle(color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Black, letterSpacing = 0.2.sp, textAlign = TextAlign.Center, shadow = Shadow(Color.Black, Offset(0f, 3f), 10f)), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        title,
+                        style = TextStyle(
+                            color = Color.White,
+                            fontSize = 26.sp,
+                            lineHeight = 29.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.3.sp,
+                            textAlign = TextAlign.Center,
+                            shadow = Shadow(Color(0xCC000000), Offset(0f, 3f), 12f)
+                        ),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 if (metaLine.isNotBlank()) {
-                    Spacer(Modifier.height(5.dp))
-                    Text(metaLine, color = Color(0xFFD6D8E4), fontSize = 12.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        metaLine,
+                        color = Color(0xDCE6E8F2),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Spacer(Modifier.height(13.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(7.dp)).background(Color.White).focusRequester(playFocusRequester).clickable { onPlayClick(data) }, Arrangement.Center, Alignment.CenterVertically) {
-                        Image(painterResource(R.drawable.ic_play), null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Color.Black)); Spacer(Modifier.width(6.dp)); Text("Play", color = Color.Black, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        Modifier.weight(1f).height(44.dp)
+                            .graphicsLayer { scaleX = playScale; scaleY = playScale }
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(Color.White)
+                            .focusRequester(playFocusRequester)
+                            .clickable(interactionSource = playInteraction, indication = null) { onPlayClick(data) },
+                        Arrangement.Center,
+                        Alignment.CenterVertically
+                    ) {
+                        Image(painterResource(R.drawable.ic_play), null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Color.Black))
+                        Spacer(Modifier.width(7.dp))
+                        Text("Play", color = Color.Black, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
-                    Row(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(7.dp)).background(Color(0xCC24242E)).border(0.9.dp, Color(0x38FFFFFF), RoundedCornerShape(7.dp)).clickable { toggleList() }, Arrangement.Center, Alignment.CenterVertically) {
-                        Icon(if (inMyList) Icons.Filled.Check else Icons.Filled.Add, null, tint = Color.White, modifier = Modifier.size(19.dp)); Spacer(Modifier.width(6.dp)); Text("My List", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        Modifier.weight(1f).height(44.dp)
+                            .graphicsLayer { scaleX = listScale; scaleY = listScale }
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(listBg)
+                            .clickable(interactionSource = listInteraction, indication = null) { toggleList() },
+                        Arrangement.Center,
+                        Alignment.CenterVertically
+                    ) {
+                        Icon(if (inMyList) Icons.Filled.Check else Icons.Filled.Add, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text("My List", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -193,13 +313,21 @@ private suspend fun extractAmbientColor(ctx: Context, url: String?): Color? = wi
         var rS = 0L; var gS = 0L; var bS = 0L; var wS = 0L; val hsv = FloatArray(3)
         for (y in 0 until bmp.height step 2) for (x in 0 until bmp.width step 2) {
             val px = bmp.getPixel(x, y); if (android.graphics.Color.alpha(px) < 128) continue
-            android.graphics.Color.colorToHSV(px, hsv); if (hsv[2] < 0.12f || hsv[2] > 0.95f) continue
+            android.graphics.Color.colorToHSV(px, hsv); if (hsv[2] < 0.14f || hsv[2] > 0.94f) continue
             val wt = (1 + (hsv[1] * 6f).toInt()).toLong()
             rS += android.graphics.Color.red(px) * wt; gS += android.graphics.Color.green(px) * wt; bS += android.graphics.Color.blue(px) * wt; wS += wt
         }
         if (wS == 0L) return@withContext null
         val avg = android.graphics.Color.rgb((rS / wS).toInt(), (gS / wS).toInt(), (bS / wS).toInt())
-        android.graphics.Color.colorToHSV(avg, hsv); hsv[1] = hsv[1].coerceIn(0.26f, 0.58f); hsv[2] = 0.21f
+        android.graphics.Color.colorToHSV(avg, hsv)
+        // Soften muddy yellow/brown hues into deep cinema tones
+        if (hsv[0] in 28f..75f) {
+            hsv[1] = (hsv[1] * 0.65f).coerceIn(0.16f, 0.34f)
+            hsv[2] = 0.19f
+        } else {
+            hsv[1] = hsv[1].coerceIn(0.24f, 0.52f)
+            hsv[2] = 0.23f
+        }
         Color(android.graphics.Color.HSVToColor(hsv))
     }.getOrNull()
 }
