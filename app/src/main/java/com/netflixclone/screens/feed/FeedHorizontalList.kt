@@ -30,18 +30,19 @@ fun FeedHorizontalList(
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(top = 18.dp)
+            .padding(top = 20.dp)
     ) {
         Text(
             text = title,
-            modifier = Modifier.padding(bottom = 8.dp, start = 14.dp, end = 14.dp),
+            modifier = Modifier.padding(bottom = 10.dp, start = 16.dp, end = 16.dp),
             color = Color.White,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold
+            fontSize = 18.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.2).sp
         )
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
             state = listState
         ) {
             items(data, { it.getId() }) { media ->
