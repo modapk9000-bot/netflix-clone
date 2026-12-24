@@ -7,7 +7,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.CircularProgressIndicator
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.pullrefresh.PullRefreshIndicator
 import androidx.compose.material.pullrefresh.pullRefresh
@@ -88,7 +89,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     var pullRefreshing by remember { mutableStateOf(false) }
     var showSourceSheet by remember { mutableStateOf(false) }
     var loadedSig by remember { mutableStateOf<String?>(null) }
-    var ambient by remember { mutableStateOf(Color(0xFF28283B)) }
+    var ambient by remember { mutableStateOf(Color(0xFF1F2233)) }
 
     val raw = feedList.data.orEmpty()
     val hasPlugin = remember(raw) {
@@ -237,20 +238,11 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
 
     Box(Modifier.fillMaxSize().background(Color.Black).pullRefresh(pullState, enabled = !isTv)) {
         when {
-            showLoader -> Box(
-                Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF1D1014), Color.Black))),
-                Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    CircularProgressIndicator(color = Color(0xFFE50914), strokeWidth = 2.8.dp, modifier = Modifier.size(34.dp))
-                    Text(
-                        if (bootstrapping) "Setting up catalog..." else "Loading ${selProv ?: "Catalog"}...",
-                        color = Color(0xFFD0D0DA),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
+            showLoader -> FeedSkeletonLoader(
+                statusTop = statusTop,
+                isTv = isTv,
+                statusText = if (bootstrapping) "Setting up catalog..." else "Loading ${selProv ?: "Catalog"}..."
+            )
             showError -> {
                 val dlVer = DownloadStore.version
                 val dlCount = remember(dlVer) { DownloadStore.getCompletedCount(act) }
@@ -264,7 +256,7 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
                     onSwitch = ::openSourcePicker
                 )
             }
-            else -> LazyColumn(state = listState, contentPadding = PaddingValues(start = padX, end = padX, bottom = 96.dp)) {
+            else -> LazyColumn(state = listState, contentPadding = PaddingValues(start = padX, end = padX, bottom = 104.dp)) {
                 if (hero != null) item(key = "${selProv ?: "d"}_${filter ?: "a"}_h", contentType = 1) {
                     FeedHeader(hero.data, playFocus, playHero, openMedia, refreshLib) { ambient = it }
                 }
@@ -332,3 +324,44 @@ fun FeedScreen(feedViewModel: FeedViewModel = viewModel()) {
     }
 }
 
+@Composable
+private fun FeedSkeletonLoader(
+    statusTop: androidx.compose.ui.unit.Dp,
+    isTv: Boolean,
+    statusText: String
+) {
+    Column(
+        Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF1B1D2B), Color(0xFF0B0B10), Color.Black)))
+            .padding(top = statusTop + if (isTv) 68.dp else 106.dp, start = 18.dp, end = 18.dp)
+    ) {
+        if (isTv) {
+            PosterShimmerPlaceholder(
+                Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(14.dp))
+            )
+        } else {
+            PosterShimmerPlaceholder(
+                Modifier.fillMaxWidth().heightIn(max = 440.dp).aspectRatio(0.75f).clip(RoundedCornerShape(16.dp))
+            )
+        }
+        Spacer(Modifier.height(22.dp))
+        PosterShimmerPlaceholder(
+            Modifier.width(150.dp).height(18.dp).clip(RoundedCornerShape(5.dp))
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            repeat(if (isTv) 6 else 3) {
+                PosterShimmerPlaceholder(
+                    Modifier.width(112.dp).aspectRatio(0.67f).clip(RoundedCornerShape(6.dp))
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = statusText,
+            color = Color(0xFF8E8E9E),
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium
+        )
+    }
+}
