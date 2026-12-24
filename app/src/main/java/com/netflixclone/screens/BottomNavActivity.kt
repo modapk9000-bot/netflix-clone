@@ -10,8 +10,16 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -273,25 +281,66 @@ private fun FloatingNetflixNavBar(selected: Int, onSelect: (Int) -> Unit) {
     }
 
     Box(
-        Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x70000000), Color(0xCC000000))))
-            .navigationBarsPadding().padding(horizontal = if (isTv) 120.dp else 20.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0.0f to Color.Transparent,
+                    0.45f to Color(0x78000000),
+                    1.0f to Color(0xDB000000)
+                )
+            )
+            .navigationBarsPadding()
+            .padding(horizontal = if (isTv) 120.dp else 18.dp, vertical = 10.dp),
         Alignment.Center
     ) {
         Row(
-            Modifier.then(if (isTv) Modifier.widthIn(max = 460.dp) else Modifier.fillMaxWidth())
-                .height(56.dp).shadow(20.dp, RoundedCornerShape(28.dp)).clip(RoundedCornerShape(28.dp))
-                .background(Brush.verticalGradient(listOf(Color(0xEB1E1E26), Color(0xF5111116))))
-                .border(0.8.dp, Brush.verticalGradient(listOf(Color(0x42FFFFFF), Color(0x14FFFFFF))), RoundedCornerShape(28.dp))
-                .padding(horizontal = 8.dp),
-            Arrangement.SpaceEvenly, Alignment.CenterVertically
+            Modifier.then(if (isTv) Modifier.widthIn(max = 468.dp) else Modifier.fillMaxWidth())
+                .height(62.dp)
+                .shadow(24.dp, RoundedCornerShape(31.dp), ambientColor = Color.Black, spotColor = Color.Black)
+                .clip(RoundedCornerShape(31.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xE022222A), Color(0xF0121217))))
+                .border(
+                    0.75.dp,
+                    Brush.verticalGradient(listOf(Color(0x42FFFFFF), Color(0x12FFFFFF))),
+                    RoundedCornerShape(31.dp)
+                )
+                .padding(horizontal = 6.dp, vertical = 5.dp),
+            Arrangement.SpaceEvenly,
+            Alignment.CenterVertically
         ) {
-            NavPillItem("Home", selected == 0, navRequesters[0], { onSelect(0) }) { active -> Icon(if (active) Icons.Filled.Home else Icons.Outlined.Home, "Home", tint = if (active) Color.White else Color(0xFF8E8E9A), modifier = Modifier.size(22.dp)) }
-            NavPillItem("New & Hot", selected == 1, navRequesters[1], { onSelect(1) }) { active ->
-                val tint = if (active) Color.White else Color(0xFF8E8E9A)
-                Box(Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)).background(if (active) Color.White else Color.Transparent).border(1.5.dp, tint, RoundedCornerShape(5.dp)), Alignment.Center) { Icon(Icons.Filled.PlayArrow, "New & Hot", tint = if (active) Color.Black else tint, modifier = Modifier.size(13.dp)) }
+            NavPillItem("Home", selected == 0, navRequesters[0], { onSelect(0) }) { active ->
+                Icon(
+                    if (active) Icons.Filled.Home else Icons.Outlined.Home,
+                    "Home",
+                    tint = if (active) Color.White else Color(0xFFA0A0AE),
+                    modifier = Modifier.size(23.dp)
+                )
             }
-            NavPillItem("Search", selected == 2, navRequesters[2], { onSelect(2) }) { active -> Icon(Icons.Filled.Search, "Search", tint = if (active) Color.White else Color(0xFF8E8E9A), modifier = Modifier.size(22.dp)) }
-            NavPillItem("My Nightflix", selected == 3, navRequesters[3], { onSelect(3) }) { active ->
+            NavPillItem("New & Hot", selected == 1, navRequesters[1], { onSelect(1) }) { active ->
+                val tint = if (active) Color.White else Color(0xFFA0A0AE)
+                Box(
+                    Modifier.size(21.dp).clip(RoundedCornerShape(5.dp))
+                        .background(if (active) Color.White else Color.Transparent)
+                        .border(1.6.dp, tint, RoundedCornerShape(5.dp)),
+                    Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.PlayArrow,
+                        "New & Hot",
+                        tint = if (active) Color.Black else tint,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+            NavPillItem("Search", selected == 2, navRequesters[2], { onSelect(2) }) { active ->
+                Icon(
+                    Icons.Filled.Search,
+                    "Search",
+                    tint = if (active) Color.White else Color(0xFFA0A0AE),
+                    modifier = Modifier.size(23.dp)
+                )
+            }
+            NavPillItem("My Netflix", selected == 3, navRequesters[3], { onSelect(3) }) { active ->
                 Box(Modifier.onGloballyPositioned { coords ->
                     val pos = coords.positionInWindow()
                     val w = coords.size.width.toFloat(); val h = coords.size.height.toFloat()
@@ -299,7 +348,7 @@ private fun FloatingNetflixNavBar(selected: Int, onSelect: (Int) -> Unit) {
                         TabSignals.myNetflixTargetCenter = Offset(pos.x + w / 2f, pos.y + h / 2f)
                         TabSignals.myNetflixTargetSizePx = w
                     }
-                }) { ProfileAvatarBox(activeProfile, 22.dp, active) }
+                }) { ProfileAvatarBox(activeProfile, 23.dp, active, radiusDp = 5.dp) }
             }
         }
     }
@@ -314,11 +363,35 @@ private fun RowScope.NavPillItem(
     icon: @Composable (Boolean) -> Unit
 ) {
     var f by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = when {
+            pressed -> 0.94f
+            f -> 1.07f
+            else -> 1f
+        },
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+    )
+    val pillBg by animateColorAsState(
+        targetValue = when {
+            f -> Color(0x36FFFFFF)
+            active -> Color(0x24FFFFFF)
+            else -> Color.Transparent
+        },
+        animationSpec = tween(180, easing = FastOutSlowInEasing)
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (active || f) Color.White else Color(0xFFA0A0AE),
+        animationSpec = tween(160)
+    )
+
     Column(
-        Modifier.weight(1f).height(44.dp).graphicsLayer { val s = if (f) 1.08f else 1f; scaleX = s; scaleY = s }
-            .clip(RoundedCornerShape(22.dp))
-            .background(when { f -> Color(0x32FFFFFF); active -> Color(0x18FFFFFF); else -> Color.Transparent })
-            .border(if (f) 2.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(22.dp))
+        Modifier.weight(1f).fillMaxHeight()
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(26.dp))
+            .background(pillBg)
+            .border(if (f) 1.8.dp else 0.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(26.dp))
             .focusRequester(focusReq)
             .onFocusChanged { f = it.isFocused || it.hasFocus }
             .onPreviewKeyEvent { ev ->
@@ -326,9 +399,22 @@ private fun RowScope.NavPillItem(
                     onClick(); true
                 } else false
             }
-            .clickable(onClick = onClick),
-        Arrangement.Center, Alignment.CenterHorizontally
-    ) { icon(active || f); Spacer(Modifier.height(3.dp)); Text(label, color = if (active || f) Color.White else Color(0xFF8E8E9A), fontSize = 10.sp, fontWeight = if (active || f) FontWeight.Bold else FontWeight.Medium, maxLines = 1) }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        Arrangement.Center,
+        Alignment.CenterHorizontally
+    ) {
+        icon(active || f)
+        Spacer(Modifier.height(3.dp))
+        Text(
+            label,
+            color = textColor,
+            fontSize = 10.sp,
+            fontWeight = if (active || f) FontWeight.Bold else FontWeight.Medium,
+            letterSpacing = 0.1.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 @Composable
